@@ -56,7 +56,7 @@
 | FullSubNet+ | 전대역(full-band)과 부대역(sub-band) 모델을 결합 | 2.88 | 🔲 | ★ |
 | DeepFilterNet3 | ERB 대역 이득 + deep filtering, 매우 가벼움 | 3.17 | 🔲 | ★ |
 | **CMGAN** | Conformer 블록을 시간·주파수 두 방향으로 쓰고 Metric 판별기를 붙인 모델 | 3.41 | 🔲 | ★★★ |
-| **MP-SENet** | Conformer + 크기·위상 병렬 디코더 + Metric 판별기 | 3.50 (확장판 3.60) | 🔲 | ★★★ |
+| **MP-SENet** | Conformer + 크기·위상 병렬 디코더 + Metric 판별기 | 3.50 (확장판 3.60) | ✅ 판별기 제외 `mpsenet` | ★★★ |
 | SEMamba | MP-SENet의 Conformer를 Mamba로 바꾼 모델 | 3.55 (PCS 사용 시 3.69) | 🔲 | ★★ |
 | SGMSE+ (확산 모델) | score 기반 생성 모델. 듣기에는 자연스럽지만 PESQ 같은 참조 기반 지표에서는 불리한 편 | 2.93 | 🔲 | ★ |
 
@@ -91,7 +91,7 @@ PESQ는 미분할 수 없어서 직접 최적화할 수 없습니다. 대신 PES
 | SI-SDR | 파형 영역 손실. SNR은 잘 오르지만 PESQ와의 상관은 보통입니다. | ✅ `sisdr` | ★ |
 | 시간 영역 L1 | 파형 L1 | ✅ `time_l1` | ★ |
 | **Metric 판별기 (MetricGAN)** | 판별기가 (clean, 복원) 쌍의 PESQ를 예측하도록 학습하고, 생성기는 그 예측 점수를 1에 가깝게 만들도록 학습합니다. PESQ를 사실상 직접 올리는 방법입니다. | 🔲 | ★★★ |
-| 위상 손실 (anti-wrapping) | 위상의 주기성을 고려한 위상·군지연·순시주파수 손실입니다(MP-SENet). | 🔲 | ★★ (MP-SENet과 함께) |
+| 위상 손실 (anti-wrapping) | 위상의 주기성을 고려한 위상·군지연·순시주파수 손실입니다(MP-SENet). | ✅ `phase` | ★★ (MP-SENet과 함께) |
 | 일관성 (consistency) 손실 | 복원 스펙트럼 → iSTFT → STFT를 거쳐도 같은 스펙트럼이 나오도록 강제합니다. | 🔲 | ★ |
 | PMSQE | PESQ의 계산 과정을 미분 가능하게 근사한 손실입니다(`torch-pesq` 패키지). | 🔲 | ★★ |
 
@@ -115,7 +115,7 @@ PESQ는 미분할 수 없어서 직접 최적화할 수 없습니다. 대신 PES
 | bf16 AMP, gradient clipping | 메모리를 줄이고 학습을 안정시킵니다. | ✅ | ★★★ |
 | 검증 PESQ로 가중치 선택 | val 164개 전체의 PESQ로 best를 고릅니다. | ✅ | ★★★ |
 | SWA / 체크포인트 평균 | 마지막 N개 체크포인트의 가중치를 평균합니다. | 🔲 | ★★ |
-| **train+val 합쳐서 재학습** | 하이퍼파라미터를 고정하고, 검증에서 찾은 epoch 수만큼 전체 데이터로 다시 학습합니다. 데이터가 13% 늘어납니다. | ✅ `data.train_splits` | ★★ (막바지) |
+| **train+val 합쳐서 재학습** | 하이퍼파라미터를 고정하고, 검증에서 찾은 epoch 수만큼 전체 데이터로 다시 학습합니다. 데이터가 13% 늘어납니다. | ✅ `data.train_splits` | ⚠️ 허용 여부 조교 확인 필요 |
 | 여러 seed 학습 | 같은 설정을 seed만 바꿔 학습해서 분산을 확인하고 앙상블에 씁니다. | ✅ (`--set seed=`) | ★★ |
 
 - SWA — P. Izmailov et al., *"Averaging Weights Leads to Wider Optima and Better Generalization"*, UAI 2018.
@@ -132,7 +132,7 @@ PESQ는 미분할 수 없어서 직접 최적화할 수 없습니다. 대신 PES
 | :--- | :--- | :---: | :---: |
 | **앙상블** | 여러 모델·seed의 출력 파형을 평균합니다. | ✅ `--ckpt a.pt b.pt` | ★★★ |
 | **Perceptual Contrast Stretching (PCS)** | 지각적으로 중요한 대역의 대비를 키우는 후처리입니다. 학습 목표에 적용하거나 출력에 적용합니다. SEMamba는 PCS로 VB PESQ를 3.55에서 3.69로 올렸습니다. | 🔲 | ★★ |
-| 원음 섞기 (residual mixing) | `y = ŷ + α·noisy`처럼 noisy를 조금 섞습니다. 과도한 억제로 생긴 음성 왜곡이 줄어서 PESQ가 오를 때가 있습니다. α는 val로 정하세요. | 🔲 | ★★ |
+| 원음 섞기 (residual mixing) | `y = ŷ + α·noisy`처럼 noisy를 조금 섞습니다. 과도한 억제로 생긴 음성 왜곡이 줄어서 PESQ가 오를 때가 있습니다. | ❌ 실험함: α=0.05에서 −0.13 ([experiments.md](experiments.md)) | – |
 | 시간 이동 TTA | 입력을 조금씩 이동시켜 추론하고, 결과를 되돌려 평균합니다(Demucs의 shift trick). | 🔲 | ★ |
 
 - PCS — R. Chao et al., *"Perceptual Contrast Stretching on Target Feature for Speech Enhancement"*, Interspeech 2022.
@@ -140,9 +140,12 @@ PESQ는 미분할 수 없어서 직접 최적화할 수 없습니다. 대신 PES
 
 ---
 
-## 6. 사전학습 모델·외부 데이터 (⚠️ 사용 가능한지 조교에게 먼저 확인)
+## 6. 사전학습 모델·외부 데이터 (✅ 허용, 출처 기록 필수)
 
-규칙에 언급이 없으므로 **허용 여부를 먼저 확인**하세요. 허용된다면 점수를 가장 크게 올릴 수 있는 방법입니다.
+[notice.md](notice.md) 1절: 외부 데이터·공개 코드·사전학습 가중치 모두 **허용**됩니다. 단, 데이터셋 출처·사용 범위(분할·폴드)·학습/검증 활용 방식, 코드·가중치의 출처·버전·적용 방식을 기록해야 합니다.
+히든 테스트에는 **train/val에 없는 잡음**이 들어 있으므로, 외부 잡음으로 다양성을 늘리는 것이 특히 유망합니다.
+
+> ⚠️ **Validation 데이터를 학습에 쓰는 것은 별개 문제**입니다. notice는 "Train으로 학습, Validation으로 비교"라고만 적고 있으므로 조교에게 먼저 확인하세요.
 
 | 방법 | 설명 |
 | :--- | :--- |

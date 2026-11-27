@@ -106,15 +106,26 @@ configs/            학습 설정 (yaml)
 src/audio.py        WAV 입출력, PESQ-WB(병렬), SNR
 src/data.py         데이터 캐시, 동적 잡음 재합성 Dataset
 src/losses.py       손실 함수 모음
-src/models/         모델 (mask_cnn, crn) + 레지스트리
+src/models/         모델 (mask_cnn, crn, mpsenet) + 레지스트리
 src/checkpoint.py   추론용 체크포인트 저장/불러오기
 train.py            학습
 evaluate.py         검증 평가
 infer.py            제출용 추론 (input/ → output/)
-scripts/            환경 설치, 기준 가중치 변환, 제출 리허설
+scripts/            환경 설치, 기준 가중치 변환, 제출 리허설, 실험 큐(run_queue.py)·결과표(summarize_runs.py)
+experiments/        실험 큐 정의 (queue.yaml)
 weights/            제출 가중치
-docs/runpod.md      RunPod 사용법
+docs/notice.md      대회 규칙 (공지)
+docs/experiments.md 실험 일지·제출 이력 (보고서·AI 활용 내역서용)
+docs/results.md     실험 결과표 (자동 생성)
 docs/methods.md     시도할 방법·논문 정리
+docs/runpod.md      RunPod 사용법
 ```
+
+### 실험 반복 방법
+```bash
+# experiments/queue.yaml 에 실험을 추가한 뒤 (끝난 실험은 자동으로 건너뜀)
+nohup python scripts/run_queue.py experiments/queue.yaml > runs/queue.log 2>&1 &
+```
+학습·추론 모두 GPU가 있으면 자동으로 사용합니다(별도 옵션 불필요).
 
 새 모델은 `src/models/`에 `STFTModel`을 상속한 클래스로 만들고, `src/models/__init__.py`의 `MODELS`에 등록하면 됩니다.
