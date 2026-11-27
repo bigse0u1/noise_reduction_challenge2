@@ -15,7 +15,7 @@
 | 제출 | 모델 | 주요 설정 | Val PESQ-WB | 가중치 |
 | :--- | :--- | :--- | ---: | :--- |
 | 0 (기준) | 예제 MaskCNN | 노트북 기본 설정, epoch 89 | 1.692 | `weights/baseline_mask_cnn.pt` |
-| 1 | _TODO_ | | | `weights/best.pt` |
+| 1 | CRN (복소 마스크, 2.2M) | `configs/crn_4060ti.yaml`, 동적 잡음 재합성, epoch 120 | **2.430** | `weights/best.pt` |
 
 검증 입력(noisy) 자체의 PESQ-WB는 1.395입니다.
 
@@ -94,10 +94,10 @@ bash scripts/submission_dry_run.sh weights/best.pt             # input/→output
 | 항목 | 값 |
 | :--- | :--- |
 | seed | 42 |
-| config | `configs/...yaml` |
-| 학습 epoch / 선택 epoch | _TODO_ |
-| 선택 가중치의 Val PESQ-WB | _TODO_ |
-| 학습 장비 / 시간 | _TODO_ |
+| config | `configs/crn_4060ti.yaml` (덮어쓰기 없음) |
+| 학습 epoch / 선택 epoch | 120 / 120 |
+| 선택 가중치의 Val PESQ-WB | 2.4302 (SNR 9.63 → 16.23 dB) |
+| 학습 장비 / 시간 | RTX 4060 8GB / 약 18분 |
 
 ## 7. 저장소 구조
 
