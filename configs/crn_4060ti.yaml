@@ -1,0 +1,47 @@
+# CRN + 동적 잡음 재합성. RTX 4060 Ti 8GB 기준 (bf16, batch 12, 2초 구간).
+# OOM이 나면 train.batch_size를 8로, 또는 augment.segment_seconds를 1.5로 줄이세요.
+seed: 42
+run_root: runs
+
+data:
+  root: .
+  cache_dir: null
+  train_splits: [train]    # 최종 제출용 재학습 시 [train, validation]
+
+augment:
+  segment_seconds: 2.0     # 3초 중 임의 2초 구간
+  mix_prob: 0.6            # 60%는 다른 파일의 잡음을 임의 SNR로 다시 섞음
+  snr_range: [-5, 20]
+  gain_db_range: [-6, 6]
+  noise_roll: true
+  epoch_multiplier: 2      # 1 epoch = 원본 2바퀴 분량
+
+model:
+  name: crn
+  kwargs: {n_fft: 512, hop: 128, channels: [16, 32, 64, 128], rnn_hidden: 256, rnn_layers: 2, compress: 0.3}
+
+loss:
+  mag: 0.9
+  complex: 0.1
+  mrstft: 0.2
+loss_options:
+  compress: 0.3
+
+train:
+  epochs: 120
+  batch_size: 12
+  lr: 0.001
+  weight_decay: 0.0001
+  scheduler: cosine
+  warmup_epochs: 2
+  min_lr: 1.0e-5
+  min_delta: 0.001
+  grad_clip: 5.0
+  amp: bf16
+  ema_decay: 0.999
+  num_workers: 4
+  val_every: 1
+  val_batch_size: 16
+  pesq_workers: 8
+  min_epochs: 30
+  early_stop_patience: 25

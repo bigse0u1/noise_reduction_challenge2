@@ -1,0 +1,9 @@
+torch>=2.4
+numpy
+scipy
+pandas
+soundfile
+pyyaml
+tqdm
+matplotlib
+# pesq==0.0.4 는 scripts/setup_env.sh 에서 --no-build-isolation 으로 따로 설치합니다.

@@ -1,0 +1,104 @@
+"""제출용 추론: input/ 의 모든 WAV → output/ 에 같은 파일명, 같은 표본 수, 16 kHz 모노로 저장.
+
+예시
+  python infer.py                                         # weights/best.pt, input/ → output/
+  python infer.py --ckpt weights/best.pt --input input --output output
+  python infer.py --ckpt weights/a.pt weights/b.pt        # 여러 가중치의 파형 평균 (앙상블)
+
+추론 중 네트워크 다운로드는 없습니다. 실행이 끝나면 출력 형식을 자동 검사합니다.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+import torch
+from tqdm.auto import tqdm
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+
+from src.audio import SAMPLE_RATE, read_wav, write_wav  # noqa: E402
+from src.checkpoint import load_model  # noqa: E402
+
+
+def list_wavs(folder: Path) -> list[Path]:
+    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == ".wav")
+
+
+def check_outputs(inputs: list[Path], output_dir: Path) -> list[str]:
+    problems = []
+    produced = {p.name for p in list_wavs(output_dir)}
+    expected = {p.name for p in inputs}
+    for name in sorted(expected - produced):
+        problems.append(f"누락: {name}")
+    for name in sorted(produced - expected):
+        problems.append(f"추가 WAV (입력에 없음): {name}")
+    for src in inputs:
+        dst = output_dir / src.name
+        if not dst.exists():
+            continue
+        si, so = sf.info(str(src)), sf.info(str(dst))
+        if so.samplerate != SAMPLE_RATE or so.channels != 1:
+            problems.append(f"형식 오류 ({so.samplerate} Hz, {so.channels}ch): {dst.name}")
+        if so.frames != si.frames:
+            problems.append(f"길이 불일치 ({si.frames} → {so.frames}): {dst.name}")
+        data, _ = sf.read(str(dst), dtype="float32")
+        if not np.isfinite(data).all():
+            problems.append(f"NaN/Inf 포함: {dst.name}")
+    return problems
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--input", default="input", type=Path)
+    parser.add_argument("--output", default="output", type=Path)
+    parser.add_argument("--ckpt", nargs="+", default=[str(ROOT / "weights" / "best.pt")])
+    parser.add_argument("--device", default="auto", help="auto | cuda | cpu")
+    parser.add_argument("--subtype", default="PCM_16",
+                        help="저장 형식 (PCM_16 | FLOAT | same: 입력과 같게). 기본 PCM_16")
+    parser.add_argument("--clean-output", action="store_true",
+                        help="실행 전 output/ 안의 기존 WAV를 지웁니다 (추가 WAV로 인한 채점 보류 방지)")
+    args = parser.parse_args()
+
+    device = torch.device(("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device)
+    inputs = list_wavs(args.input)
+    if not inputs:
+        raise SystemExit(f"{args.input}에 WAV 파일이 없습니다.")
+    args.output.mkdir(parents=True, exist_ok=True)
+    if args.clean_output:
+        for p in list_wavs(args.output):
+            p.unlink()
+
+    models = []
+    for ckpt in args.ckpt:
+        model, meta = load_model(ckpt, device)
+        models.append(model)
+        score = meta.get("val_pesq_wb")
+        print(f"가중치 {ckpt} | {meta['model']['name']} | val PESQ-WB "
+              f"{score:.4f}" if score is not None else f"가중치 {ckpt} | {meta['model']['name']}")
+    print(f"장치 {device} | 입력 {len(inputs)}개 | {args.input} → {args.output}")
+
+    with torch.inference_mode():
+        for path in tqdm(inputs, desc="추론"):
+            noisy = read_wav(path)
+            wave = torch.from_numpy(noisy).unsqueeze(0).to(device)
+            enhanced = torch.stack([m.enhance(wave)[0] for m in models]).mean(0).cpu().numpy()
+            assert enhanced.shape == noisy.shape
+            subtype = sf.info(str(path)).subtype if args.subtype == "same" else args.subtype
+            write_wav(args.output / path.name, enhanced, subtype=subtype)
+
+    problems = check_outputs(inputs, args.output)
+    if problems:
+        print("출력 검사 실패:")
+        for p in problems:
+            print("  -", p)
+        raise SystemExit(1)
+    print(f"완료: {len(inputs)}개 저장, 출력 검사 통과 (파일명·16 kHz·모노·표본 수·유한값)")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,22 @@
+# 데이터: 수강생 녹음(개인 식별 정보)이므로 공개 저장소에 올리지 않음
+train/
+validation/
+.waveform_cache/
+input/
+output/
+dry_run/
+
+# 실험 결과 (제출할 가중치만 weights/에 복사해서 커밋)
+runs/
+outputs/
+
+# 배포 노트북: 출력 셀에 학습 음성이 임베드되어 있음
+deep_learning_noise_reduction.ipynb
+
+# 환경
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
+*.tmp

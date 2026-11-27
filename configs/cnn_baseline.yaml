@@ -1,0 +1,43 @@
+# 예제 노트북의 CNN을 그대로 재현하는 설정 (비교 기준용). 노트북 결과: val PESQ-WB 1.692
+seed: 42
+run_root: runs
+
+data:
+  root: .
+  cache_dir: null          # 기본: <root>/.waveform_cache (노트북 캐시 재사용)
+  train_splits: [train]
+
+augment:
+  segment_seconds: null    # 자르지 않음 (3초 전체)
+  mix_prob: 0.0            # 동적 잡음 재합성 끔
+  snr_range: [-5, 20]
+  gain_db_range: null
+  noise_roll: true
+  epoch_multiplier: 1
+
+model:
+  name: mask_cnn
+  kwargs: {n_fft: 512, hop: 128, hidden_channels: [64, 64], kernel_sizes: [5, 3, 1]}
+
+loss:
+  log_mag_l1: 1.0
+
+train:
+  epochs: 200
+  batch_size: 16
+  lr: 0.001
+  weight_decay: 0.0
+  scheduler: plateau
+  lr_factor: 0.5
+  lr_patience: 5
+  min_lr: 1.0e-5
+  min_delta: 0.001
+  grad_clip: null
+  amp: none
+  ema_decay: null
+  num_workers: 2
+  val_every: 1
+  val_batch_size: 16
+  pesq_workers: 8
+  min_epochs: 30
+  early_stop_patience: 20  # 검증 횟수 기준
