@@ -69,7 +69,10 @@ def main():
             print(f"[{datetime.now():%H:%M:%S}] 완료 {item['name']}", flush=True)
         subprocess.call([sys.executable, "scripts/summarize_runs.py", "--queue", str(args.queue)], cwd=ROOT,
                         stdout=subprocess.DEVNULL)
-    print(f"큐 종료 | 실패 {sorted(failed) if failed else '없음'}", flush=True)
+    if args.dry_run:
+        print(f"dry-run: 실행할 실험 {len(failed)}개", flush=True)
+    else:
+        print(f"큐 종료 | 실패 {sorted(failed) if failed else '없음'}", flush=True)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,18 @@
   set: [augment.mix_prob=1.0]
   note: 항상 재합성 (원본 쌍을 전혀 보지 않음)
 
+# ── 처음 보는 잡음 대비 증강 (히든 테스트에 train/val에 없는 잡음 포함) ──
+# val에는 '본 적 있는' 잡음만 있으므로 val이 조금 떨어져도 일반화에는 도움이 될 수 있음 → 잡음별 결과도 함께 확인
+- name: crn_synth03
+  config: configs/crn_4060ti.yaml
+  set: [augment.synth_prob=0.3]
+  note: 재합성 잡음의 30%를 합성 유색 잡음으로 (약점인 정상 광대역 잡음 대비)
+
+- name: crn_noise2
+  config: configs/crn_4060ti.yaml
+  set: [augment.second_noise_prob=0.3]
+  note: 재합성 시 30% 확률로 train 잡음 2개를 동시에 섞음
+
 # ── 더 강한 모델 ──
 - name: mpsenet_4060
   config: configs/mpsenet_4060.yaml

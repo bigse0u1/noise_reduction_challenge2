@@ -68,17 +68,44 @@ def concat_splits(parts: list[PairedSpeech]) -> tuple[pd.DataFrame, np.ndarray]:
     return manifest, waveforms
 
 
+def load_noise_dirs(dirs: list[str | Path], min_seconds: float = 1.0) -> list[torch.Tensor]:
+    """외부 잡음 폴더의 WAV를 모두 16 kHz 모노 float32로 읽어 메모리에 올립니다 (하위 폴더 포함)."""
+    import soundfile as sf
+    from scipy.signal import resample_poly
+
+    clips = []
+    for d in dirs:
+        for path in sorted(Path(d).rglob("*.wav")):
+            samples, rate = sf.read(str(path), dtype="float32", always_2d=True)
+            samples = samples.mean(axis=1)
+            if rate != SAMPLE_RATE:
+                g = np.gcd(rate, SAMPLE_RATE)
+                samples = resample_poly(samples, SAMPLE_RATE // g, rate // g).astype(np.float32)
+            if len(samples) >= min_seconds * SAMPLE_RATE and np.mean(samples ** 2) > 1e-10:
+                clips.append(torch.from_numpy(samples))
+    if not clips:
+        raise FileNotFoundError(f"외부 잡음 WAV를 찾지 못했습니다: {dirs}")
+    return clips
+
+
 class TrainDataset(Dataset):
     """학습용 Dataset.
 
-    mix_prob 확률로 다른 파일의 잡음을 가져와 snr_range의 임의 SNR로 섞고(동적 잡음 재합성),
+    mix_prob 확률로 잡음을 새로 골라 snr_range의 임의 SNR로 섞고(동적 잡음 재합성),
     그렇지 않으면 원래 noisy를 사용합니다. 이후 임의 구간 자르기와 레벨 변화를 적용합니다.
+
+    재합성할 때 잡음 출처 (히든 테스트의 '처음 보는 잡음' 대비, 기본값은 모두 0/없음):
+    - synth_prob     : 합성 유색 잡음 (스펙트럼 기울기 white~brown + 무작위 대역 모양 + 느린 진폭 변조)
+    - extra_prob     : noise_dirs 의 외부 잡음 WAV (출처를 docs/experiments.md 에 기록할 것)
+    - 나머지         : train 의 다른 파일에서 분리한 잡음 (noise = noisy − clean)
+    - second_noise_prob : 위에서 고른 잡음에 train 잡음 하나를 더 섞음 (상대 레벨 −10~+10 dB)
     """
 
     def __init__(self, waveforms: np.ndarray, segment_seconds: float | None = None,
                  mix_prob: float = 0.5, snr_range: tuple[float, float] = (-5.0, 20.0),
                  gain_db_range: tuple[float, float] = (-6.0, 6.0), noise_roll: bool = True,
-                 epoch_multiplier: int = 1):
+                 epoch_multiplier: int = 1, synth_prob: float = 0.0, extra_prob: float = 0.0,
+                 noise_dirs: list[str] | None = None, second_noise_prob: float = 0.0):
         self.waveforms = torch.from_numpy(waveforms)
         total = self.waveforms.shape[-1]
         self.segment = total if not segment_seconds else min(total, int(segment_seconds * SAMPLE_RATE))
@@ -87,6 +114,12 @@ class TrainDataset(Dataset):
         self.gain_db_range = gain_db_range
         self.noise_roll = noise_roll
         self.epoch_multiplier = max(1, int(epoch_multiplier))
+        self.synth_prob = synth_prob
+        self.extra_prob = extra_prob
+        self.second_noise_prob = second_noise_prob
+        self.extra_noises = load_noise_dirs(noise_dirs) if (noise_dirs and extra_prob > 0) else []
+        if extra_prob > 0 and not self.extra_noises:
+            raise ValueError("extra_prob > 0 이면 augment.noise_dirs 가 필요합니다.")
 
     def __len__(self) -> int:
         return len(self.waveforms) * self.epoch_multiplier
@@ -95,15 +128,61 @@ class TrainDataset(Dataset):
     def _uniform(low: float, high: float) -> float:
         return low + (high - low) * torch.rand(()).item()
 
+    def _train_noise(self) -> torch.Tensor:
+        j = int(torch.randint(len(self.waveforms), ()))
+        noise = self.waveforms[j, 0] - self.waveforms[j, 1]
+        if self.noise_roll:
+            noise = torch.roll(noise, int(torch.randint(noise.numel(), ())))
+        return noise
+
+    def _synthetic_noise(self, n: int) -> torch.Tensor:
+        """유색 잡음: 1/f^β (β∈[0,2]) 기울기 × 8개 대역 무작위 이득(±12 dB) × 느린 진폭 변조(50%)."""
+        spec = torch.fft.rfft(torch.randn(n))
+        freqs = torch.linspace(0, 1, spec.numel())
+        beta = self._uniform(0.0, 2.0)
+        shape = freqs.clamp_min(1.0 / spec.numel()).pow(-beta / 2)
+        band_db = (torch.rand(8) * 24 - 12)
+        env = torch.nn.functional.interpolate(band_db.view(1, 1, -1), size=spec.numel(), mode="linear",
+                                              align_corners=True).view(-1)
+        noise = torch.fft.irfft(spec * shape * 10 ** (env / 20), n=n)
+        if torch.rand(()).item() < 0.5:
+            rate = self._uniform(0.2, 4.0)  # Hz
+            t = torch.arange(n) / SAMPLE_RATE
+            depth = self._uniform(0.2, 0.9)
+            noise = noise * (1 - depth * 0.5 * (1 + torch.sin(2 * np.pi * rate * t + self._uniform(0, 6.28))))
+        return noise
+
+    def _extra_noise(self, n: int) -> torch.Tensor:
+        clip = self.extra_noises[int(torch.randint(len(self.extra_noises), ()))]
+        if clip.numel() >= n:
+            start = int(torch.randint(clip.numel() - n + 1, ()))
+            return clip[start:start + n]
+        return clip.repeat(n // clip.numel() + 1)[:n]
+
+    @staticmethod
+    def _unit(x: torch.Tensor) -> torch.Tensor:
+        return x / x.pow(2).mean().sqrt().clamp_min(1e-8)
+
+    def _pick_noise(self, n: int) -> torch.Tensor:
+        # 옵션을 끈 경우 난수를 추가로 뽑지 않아 기존 설정의 재현성이 그대로 유지됩니다.
+        r = torch.rand(()).item() if (self.synth_prob or self.extra_prob) else 1.0
+        if r < self.synth_prob:
+            noise = self._synthetic_noise(n)
+        elif r < self.synth_prob + self.extra_prob:
+            noise = self._extra_noise(n)
+        else:
+            noise = self._train_noise()
+        if self.second_noise_prob and torch.rand(()).item() < self.second_noise_prob:
+            rel = 10 ** (self._uniform(-10, 10) / 20)
+            noise = self._unit(noise) + rel * self._unit(self._train_noise())
+        return noise
+
     def __getitem__(self, index: int):
         index %= len(self.waveforms)
         noisy, clean = self.waveforms[index].clone()
 
         if torch.rand(()).item() < self.mix_prob:
-            j = int(torch.randint(len(self.waveforms), ()))
-            noise = self.waveforms[j, 0] - self.waveforms[j, 1]
-            if self.noise_roll:
-                noise = torch.roll(noise, int(torch.randint(noise.numel(), ())))
+            noise = self._pick_noise(clean.numel())
             snr = self._uniform(*self.snr_range)
             clean_power = clean.pow(2).mean()
             noise_power = noise.pow(2).mean()
