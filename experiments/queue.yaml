@@ -28,6 +28,16 @@
   set: [augment.mix_prob=1.0]
   note: 항상 재합성 (원본 쌍을 전혀 보지 않음)
 
+- name: crn_ep200_seed1
+  config: configs/crn_4060ti.yaml
+  set: [train.epochs=200, seed=1]
+  note: E5 재확인 + crn_ep200과 앙상블할 두 번째 모델 (제출 후보)
+
+- name: crn_mix10_seed1
+  config: configs/crn_4060ti.yaml
+  set: [augment.mix_prob=1.0, seed=1]
+  note: E6 재확인 (seed 1 기준 2.487과 비교). mix_prob 0.6→0.8→1.0 단조 증가 추세 확인
+
 # ── 처음 보는 잡음 대비 증강 (히든 테스트에 train/val에 없는 잡음 포함) ──
 # val에는 '본 적 있는' 잡음만 있으므로 val이 조금 떨어져도 일반화에는 도움이 될 수 있음 → 잡음별 결과도 함께 확인
 - name: crn_synth03
@@ -39,6 +49,22 @@
   config: configs/crn_4060ti.yaml
   set: [augment.second_noise_prob=0.3]
   note: 재합성 시 30% 확률로 train 잡음 2개를 동시에 섞음
+
+# ── '처음 보는 잡음' 모의 실험: 잡음 6종을 학습에서 통째로 빼고, val에서 그 6종(41개) 점수를 따로 봄 ──
+# 제외: aircraft_cockpit, broadband_noise, hf_channel (정상 광대역) + water, factory, bell (비정상) → train 331쌍(26%) 제외
+# 분석: python scripts/unseen_report.py runs/lo_*/
+- name: lo_base
+  config: configs/crn_4060ti.yaml
+  set: ["data.exclude_categories=[aircraft_cockpit, broadband_noise, hf_channel, water, factory, bell]"]
+  note: 모의 unseen 기준
+- name: lo_synth03
+  config: configs/crn_4060ti.yaml
+  set: ["data.exclude_categories=[aircraft_cockpit, broadband_noise, hf_channel, water, factory, bell]", augment.synth_prob=0.3]
+  note: 모의 unseen + 합성 유색 잡음 30%
+- name: lo_noise2
+  config: configs/crn_4060ti.yaml
+  set: ["data.exclude_categories=[aircraft_cockpit, broadband_noise, hf_channel, water, factory, bell]", augment.second_noise_prob=0.3]
+  note: 모의 unseen + 잡음 2개 동시 합성 30%
 
 # ── 더 강한 모델 ──
 - name: mpsenet_4060

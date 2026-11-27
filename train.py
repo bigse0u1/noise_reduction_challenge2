@@ -175,7 +175,13 @@ def main():
     # 데이터
     root = Path(dcfg.get("root", "."))
     parts = [PairedSpeech(root, s, dcfg.get("cache_dir")) for s in dcfg.get("train_splits", ["train"])]
-    _, train_waves = concat_splits(parts)
+    train_manifest, train_waves = concat_splits(parts)
+    exclude = dcfg.get("exclude_categories") or []
+    if exclude:
+        # '처음 보는 잡음' 모의 실험: 이 잡음 종류의 학습 파일을 통째로 뺍니다 (scripts/unseen_report.py로 분석)
+        keep = ~train_manifest.noise_category.isin(exclude).to_numpy()
+        train_waves = train_waves[keep]
+        print(f"학습에서 제외한 잡음 종류 {exclude}: {int((~keep).sum())}쌍 제외")
     val_split = PairedSpeech(root, "validation", dcfg.get("cache_dir"))
     train_set = TrainDataset(train_waves, **cfg.get("augment", {}))
     workers = tcfg.get("num_workers", 4)
