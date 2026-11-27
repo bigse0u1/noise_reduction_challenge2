@@ -66,6 +66,20 @@
   set: ["data.exclude_categories=[aircraft_cockpit, broadband_noise, hf_channel, water, factory, bell]", augment.second_noise_prob=0.3]
   note: 모의 unseen + 잡음 2개 동시 합성 30%
 
+- name: crn_ep200_synth03
+  config: configs/crn_4060ti.yaml
+  set: [train.epochs=200, augment.synth_prob=0.3]
+  note: 전체 잡음 + 합성 잡음 30% + 200 epoch (처음 보는 잡음에 강한 제출 후보)
+- name: lo_synth015
+  config: configs/crn_4060ti.yaml
+  set: ["data.exclude_categories=[aircraft_cockpit, broadband_noise, hf_channel, water, factory, bell]", augment.synth_prob=0.15]
+  note: 모의 unseen + 합성 잡음 15% (본 잡음 손실과의 균형점)
+
+- name: lo_synth03_noise2
+  config: configs/crn_4060ti.yaml
+  set: ["data.exclude_categories=[aircraft_cockpit, broadband_noise, hf_channel, water, factory, bell]", augment.synth_prob=0.3, augment.second_noise_prob=0.3]
+  note: 모의 unseen + 합성 잡음 30% + 잡음 2개 합성 30%
+
 # ── 더 강한 모델 ──
 - name: mpsenet_4060
   config: configs/mpsenet_4060.yaml
