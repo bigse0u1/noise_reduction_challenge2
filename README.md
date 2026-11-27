@@ -114,6 +114,7 @@ infer.py            제출용 추론 (input/ → output/)
 scripts/            환경 설치, 기준 가중치 변환, 제출 리허설
 weights/            제출 가중치
 docs/runpod.md      RunPod 사용법
+docs/methods.md     시도할 방법·논문 정리
 ```
 
 새 모델은 `src/models/`에 `STFTModel`을 상속한 클래스로 만들고, `src/models/__init__.py`의 `MODELS`에 등록하면 됩니다.
