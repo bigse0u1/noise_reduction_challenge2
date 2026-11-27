@@ -8,10 +8,12 @@
 from .base import STFTModel
 from .crn import CRN
 from .mask_cnn import MaskCNN
+from .mpsenet import MPSENet
 
 MODELS = {
     "mask_cnn": MaskCNN,
     "crn": CRN,
+    "mpsenet": MPSENet,
 }
 
 

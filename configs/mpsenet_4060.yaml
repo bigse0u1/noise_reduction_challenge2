@@ -1,0 +1,52 @@
+# MP-SENet 경량판 (RTX 4060 8GB). 원 논문 설정은 channels 64, ff_mult 4 이지만 8GB에서 너무 느려서 줄였습니다.
+# 5090에서는 channels: 64, ff_mult: 4, batch_size: 8 정도로 키우세요.
+# 메모리가 부족하면 model.kwargs.grad_ckpt=true (느려짐) 또는 train.batch_size=2.
+seed: 42
+run_root: runs
+
+data:
+  root: .
+  cache_dir: null
+  train_splits: [train]
+
+augment:
+  segment_seconds: 2.0
+  mix_prob: 0.6
+  snr_range: [-5, 20]
+  gain_db_range: [-6, 6]
+  noise_roll: true
+  epoch_multiplier: 1      # CRN보다 한 스텝이 훨씬 느려서 1 epoch = 원본 1바퀴
+
+model:
+  name: mpsenet
+  kwargs: {n_fft: 400, hop: 100, channels: 48, num_blocks: 4, heads: 4, ff_mult: 2, conv_kernel: 31,
+           dense_depth: 4, compress: 0.3, beta: 2.0, grad_ckpt: false}
+
+# MP-SENet 논문의 생성기 손실 가중치 (Metric 판별기·일관성 손실 제외)
+loss:
+  mag: 0.9
+  phase: 0.3
+  complex: 0.1
+  time_l1: 0.2
+loss_options:
+  compress: 0.3
+
+train:
+  epochs: 100
+  batch_size: 4
+  lr: 0.0005
+  betas: [0.8, 0.99]
+  weight_decay: 0.0001
+  scheduler: cosine
+  warmup_epochs: 2
+  min_lr: 1.0e-5
+  min_delta: 0.001
+  grad_clip: 5.0
+  amp: bf16
+  ema_decay: 0.999
+  num_workers: 4
+  val_every: 1
+  val_batch_size: 8
+  pesq_workers: 8
+  min_epochs: 30
+  early_stop_patience: 20

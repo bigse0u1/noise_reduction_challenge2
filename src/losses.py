@@ -6,8 +6,11 @@
 - time_l1    : 파형 L1
 - mrstft     : 다중 해상도 STFT 손실 (spectral convergence + log 크기 L1)
 - sisdr      : 음의 SI-SDR (dB, 작을수록 좋음 → 손실 스케일이 크므로 작은 가중치 권장)
+- phase      : anti-wrapping 위상 손실 = 순시 위상 + 군지연(주파수 차분) + 순시 주파수(시간 차분) (MP-SENet)
 """
 from __future__ import annotations
+
+import math
 
 import torch
 import torch.nn.functional as F
@@ -27,6 +30,19 @@ def _stft_mag(wave: torch.Tensor, n_fft: int, hop: int) -> torch.Tensor:
     return spec.abs().clamp_min(EPS)
 
 
+def _anti_wrap(x: torch.Tensor) -> torch.Tensor:
+    return torch.abs(x - 2 * math.pi * torch.round(x / (2 * math.pi)))
+
+
+def phase_loss(est_spec: torch.Tensor, clean_spec: torch.Tensor) -> torch.Tensor:
+    """[B, F, T] 복소 스펙트럼의 위상 차이. 2π 주기를 고려합니다."""
+    e, c = torch.angle(est_spec), torch.angle(clean_spec)
+    ip = _anti_wrap(c - e).mean()
+    gd = _anti_wrap(torch.diff(c, dim=1) - torch.diff(e, dim=1)).mean()
+    iaf = _anti_wrap(torch.diff(c, dim=2) - torch.diff(e, dim=2)).mean()
+    return ip + gd + iaf
+
+
 def si_sdr(estimate: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     estimate = estimate - estimate.mean(dim=-1, keepdim=True)
     target = target - target.mean(dim=-1, keepdim=True)
@@ -40,7 +56,7 @@ class EnhancementLoss(nn.Module):
     def __init__(self, weights: dict[str, float], compress: float = 0.3,
                  mrstft_resolutions=((512, 128), (1024, 256), (256, 64))):
         super().__init__()
-        unknown = set(weights) - {"log_mag_l1", "mag", "complex", "time_l1", "mrstft", "sisdr"}
+        unknown = set(weights) - {"log_mag_l1", "mag", "complex", "time_l1", "mrstft", "sisdr", "phase"}
         if unknown:
             raise KeyError(f"알 수 없는 손실 항목: {sorted(unknown)}")
         self.weights = {k: float(v) for k, v in weights.items() if v}
@@ -68,6 +84,8 @@ class EnhancementLoss(nn.Module):
                 sc = torch.linalg.norm(c - e, dim=(-2, -1)) / torch.linalg.norm(c, dim=(-2, -1)).clamp_min(EPS)
                 total = total + sc.mean() + F.l1_loss(torch.log(e), torch.log(c))
             terms["mrstft"] = total / len(self.resolutions)
+        if "phase" in w:
+            terms["phase"] = phase_loss(est_spec, clean_spec)
         if "sisdr" in w:
             terms["sisdr"] = -si_sdr(est_wave, clean_wave).mean()
 
