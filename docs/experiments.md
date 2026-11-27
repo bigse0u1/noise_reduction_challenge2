@@ -57,6 +57,8 @@ nohup python scripts/run_queue.py experiments/queue.yaml > runs/queue.log 2>&1 &
 - **잡음 종류별**(파일 3개 이상, 낮은 순): hf_channel 1.88 (4개), broadband_noise 1.92 (10), water 1.96 (5), destroyer_engine 2.07 (5), aircraft_cockpit 2.13 (14), machine 2.28 (34), wind 2.33 (26). 높은 쪽은 alarm_siren 3.10 (23), bell 3.11 (3), phone_dialing 4.17 (4).
   → **정상(stationary) 광대역 잡음**(broadband, hf_channel, 엔진·조종석)이 약점입니다. 음성과 주파수 대역이 넓게 겹치기 때문으로 보입니다. 사이렌·벨처럼 협대역·조화음 잡음은 잘 지웁니다.
   (재현: `python evaluate.py --ckpt weights/best.pt`)
+- **스펙트로그램 관찰** (val #7 wind, 목표 SNR 5 dB: Noisy 1.14 → 예제 CNN 1.29 → CRN 1.81): CRN은 2 kHz 이상의 바람 잡음을 거의 지우고 4~8 kHz 마찰음도 보존하지만, **1 kHz 이하 저역에 잡음이 남습니다**. 음성의 기본 주파수·제1 포먼트와 겹치는 대역이라 마스크가 보수적으로 남기는 것으로 보입니다. 예제 CNN은 전 대역에 잡음이 고르게 남습니다.
+  (그림: `python scripts/plot_compare.py --ckpt weights/baseline_mask_cnn.pt weights/best.pt --labels "예제 CNN" "CRN(제출1)" --index 7` → `runs/figures/`)
 - 제출 리허설(`scripts/submission_dry_run.sh`)과 **새로 받은 저장소에서의 추론** 모두 통과했습니다.
 
 ### E-post1. 원음 섞기 후처리 (residual mixing) — ❌ 효과 없음
@@ -80,6 +82,13 @@ CRN 기본 설정에서 한 가지씩만 바꿔 비교합니다. 결과는 [resu
 | E4 `crn_wide` | 채널·LSTM 2배 | 모델 용량이 부족한지 | 대기 |
 | E5 `crn_ep200` | 120 → 200 epoch | 더 길게 학습하면 오르는지 | 대기 |
 | E6 `crn_mix10` | mix_prob 1.0 | 원본 쌍 없이 항상 재합성 | 대기 |
+| E8 `crn_synth03` | 재합성 잡음의 30%를 합성 유색 잡음으로 | 처음 보는 잡음·광대역 잡음 대비 | 대기 |
+| E9 `crn_noise2` | 30% 확률로 잡음 2개 동시 합성 | 새로운 잡음 조합 대비 | 대기 |
+
+**E8·E9 배경**: 히든 테스트에는 train/val에 없는 잡음이 있지만, val에는 본 적 있는 잡음만 있습니다. 그래서 일반화를 위한 증강은 **val 점수가 그대로이거나 조금 떨어져도** 히든 테스트에서는 도움이 될 수 있습니다. 판단할 때 val 평균뿐 아니라 약점이었던 광대역 잡음(broadband, hf_channel, 엔진·조종석)의 잡음별 점수도 함께 봅니다.
+- 합성 유색 잡음(`augment.synth_prob`): 가우스 잡음에 1/f^β (β∈[0,2], white~brown) 기울기, 8개 대역 무작위 이득(±12 dB), 50% 확률로 느린 진폭 변조(0.2~4 Hz)를 적용해 매번 새로 만듭니다. 외부 데이터가 아닙니다.
+- 외부 잡음 폴더(`augment.noise_dirs`, `augment.extra_prob`)도 구현해 두었습니다. 쓸 때는 출처·라이선스·사용 범위를 이 문서에 기록합니다.
+- 새 옵션을 모두 끄면 이전 코드와 학습 샘플이 비트 단위까지 같다는 것을 확인했습니다(재현성 유지).
 
 ### E7. MP-SENet 경량판 구현 (큐 대기)
 - 구현: `src/models/mpsenet.py` (논문 설명을 바탕으로 직접 작성, 공식 코드 미사용), 위상 손실 `phase`를 `src/losses.py`에 추가
