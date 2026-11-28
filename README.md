@@ -114,11 +114,6 @@ infer.py            제출용 추론 (input/ → output/)
 scripts/            환경 설치, 기준 가중치 변환, 제출 리허설, 실험 큐(run_queue.py)·결과표(summarize_runs.py)
 experiments/        실험 큐 정의 (queue.yaml)
 weights/            제출 가중치
-docs/notice.md      대회 규칙 (공지)
-docs/experiments.md 실험 일지·제출 이력 (보고서·AI 활용 내역서용)
-docs/results.md     실험 결과표 (자동 생성)
-docs/methods.md     시도할 방법·논문 정리
-docs/runpod.md      RunPod 사용법
 ```
 
 ### 실험 반복 방법
