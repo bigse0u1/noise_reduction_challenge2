@@ -24,6 +24,8 @@ sys.path.insert(0, str(ROOT))
 from src.audio import SAMPLE_RATE, read_wav, write_wav  # noqa: E402
 from src.checkpoint import load_model  # noqa: E402
 
+MIN_SAMPLES = SAMPLE_RATE // 10  # 0.1초보다 짧은 입력은 0으로 늘려서 처리
+
 
 def list_wavs(folder: Path) -> list[Path]:
     return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == ".wav")
@@ -85,9 +87,16 @@ def main():
     with torch.inference_mode():
         for path in tqdm(inputs, desc="추론"):
             noisy = read_wav(path)
-            wave = torch.from_numpy(noisy).unsqueeze(0).to(device)
-            enhanced = torch.stack([m.enhance(wave)[0] for m in models]).mean(0).cpu().numpy()
-            assert enhanced.shape == noisy.shape
+            try:
+                # STFT 반사 패딩은 입력이 n_fft보다 짧으면 실패하므로, 아주 짧은 파일은 0으로 늘렸다가 자릅니다.
+                padded = np.pad(noisy, (0, max(0, MIN_SAMPLES - len(noisy))))
+                wave = torch.from_numpy(padded).unsqueeze(0).to(device)
+                enhanced = torch.stack([m.enhance(wave)[0] for m in models]).mean(0).cpu().numpy()[: len(noisy)]
+                if enhanced.shape != noisy.shape or not np.isfinite(enhanced).all():
+                    raise ValueError(f"출력 이상 (shape {enhanced.shape}, 유한값 {np.isfinite(enhanced).all()})")
+            except Exception as e:  # 한 파일 때문에 전체가 멈추지 않도록 입력을 그대로 저장
+                print(f"경고: {path.name} 처리 실패 → 입력을 그대로 저장합니다 ({e})")
+                enhanced = noisy
             subtype = sf.info(str(path)).subtype if args.subtype == "same" else args.subtype
             write_wav(args.output / path.name, enhanced, subtype=subtype)
 

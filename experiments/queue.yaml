@@ -91,3 +91,9 @@
   config: configs/mpsenet_4060.yaml
   set: [train.epochs=80]
   note: MP-SENet 경량판(C48, ff2, Metric 판별기 없음), NaN 수정 후 재실행. epoch당 약 2.5분이라 80 epoch
+
+# ── 1회차 제출(MP-SENet v2, 2.859) 이후 ──
+- name: mpsenet_synth015
+  config: configs/mpsenet_4060.yaml
+  set: [train.epochs=80, augment.synth_prob=0.15]
+  note: MP-SENet + 합성 잡음 15% (처음 보는 잡음 대비, E10d 근거). v2(2.859)와 val 비교
