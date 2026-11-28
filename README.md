@@ -15,7 +15,8 @@
 | 제출 | 모델 | 주요 설정 | Val PESQ-WB | 가중치 |
 | :--- | :--- | :--- | ---: | :--- |
 | 0 (기준) | 예제 MaskCNN | 노트북 기본 설정, epoch 89 | 1.692 | `weights/baseline_mask_cnn.pt` |
-| 1 | CRN (복소 마스크, 2.2M) | `configs/crn_4060ti.yaml`, 동적 잡음 재합성, epoch 120 | **2.430** | `weights/best.pt` |
+| 1 | MP-SENet 경량판 (크기·위상 병렬 디코더, 1.0M) | `configs/mpsenet_4060.yaml`, 동적 잡음 재합성, 위상 손실, epoch 80 | **2.859** | `weights/best.pt` |
+| (미제출 후보) | CRN (복소 마스크, 2.2M) | `configs/crn_4060ti.yaml`, 동적 잡음 재합성, epoch 120 | 2.430 | `weights/crn_candidate.pt` |
 
 검증 입력(noisy) 자체의 PESQ-WB는 1.395입니다.
 
@@ -61,7 +62,8 @@ validation/{clean,noisy}/*.wav, validation/samples.csv # 164쌍
 ## 4. 학습
 
 ```bash
-python train.py --config configs/crn_4060ti.yaml          # RTX 4060 Ti 8GB
+python train.py --config configs/mpsenet_4060.yaml --set train.epochs=80   # 제출 1 (RTX 4060 8GB, 약 3시간 15분)
+python train.py --config configs/crn_4060ti.yaml          # CRN 후보 (RTX 4060 Ti 8GB)
 python train.py --config configs/crn_5090.yaml            # RTX 5090 32GB (RunPod)
 python train.py --config configs/cnn_baseline.yaml        # 예제 CNN 재현
 
@@ -76,8 +78,10 @@ python train.py --resume runs/<실행폴더>/last.pt
 ### 사용한 기법
 - **동적 잡음 재합성**: 이 데이터는 `noisy = clean + noise`가 표본 단위로 정확히 성립합니다. 그래서 `noise = noisy − clean`으로 잡음만 분리한 뒤, 다른 clean 음성과 임의 SNR(−5~20 dB)로 다시 섞어 매 epoch 새로운 학습 쌍을 만듭니다(`augment.mix_prob`).
 - 임의 구간 자르기, ±6 dB 레벨 변화
-- **CRN** (`src/models/crn.py`): 2D Conv U-Net 인코더/디코더 + BiLSTM 병목 구조이고, 크기를 [0,1)로 제한한 복소 마스크를 출력해 위상도 보정합니다.
-- 손실: 압축 크기 MSE + 압축 복소 MSE + 다중 해상도 STFT (`src/losses.py`, config의 `loss`)
+- **MP-SENet 경량판** (`src/models/mpsenet.py`, 제출 1): 압축 크기·위상 스펙트럼을 입력받아 DenseNet 인코더 → 시간·주파수 축을 번갈아 보는 Conformer 4개 → **크기 마스크 디코더와 위상 디코더를 병렬로** 둡니다. 원 논문(Lu et al., 2023)보다 채널(48)·FFN 배수(2)를 줄였고, Metric 판별기는 쓰지 않습니다.
+- **CRN** (`src/models/crn.py`, 비교용 후보): 2D Conv U-Net 인코더/디코더 + BiLSTM 병목 구조이고, 크기를 [0,1)로 제한한 복소 마스크를 출력해 위상도 보정합니다.
+- 손실: 압축 크기 MSE + 압축 복소 MSE + 다중 해상도 STFT, MP-SENet은 여기에 위상 손실(순간 위상·군지연·순간 주파수의 anti-wrapping 손실)과 파형 L1을 더합니다 (`src/losses.py`, config의 `loss`)
+- 학습 안정화: 추정 크기에 하한(1e-5)을 두고, 손실·기울기가 NaN/Inf인 스텝은 건너뜁니다.
 - AdamW, cosine 학습률(warmup 포함), bf16 AMP, gradient clipping, **EMA 가중치**로 검증·저장
 - 검증 164개 전체의 PESQ-WB를 매 epoch 병렬로 계산하고, 최고점의 가중치를 선택합니다.
 
@@ -94,10 +98,11 @@ bash scripts/submission_dry_run.sh weights/best.pt             # input/→output
 | 항목 | 값 |
 | :--- | :--- |
 | seed | 42 |
-| config | `configs/crn_4060ti.yaml` (덮어쓰기 없음) |
-| 학습 epoch / 선택 epoch | 120 / 120 |
-| 선택 가중치의 Val PESQ-WB | 2.4302 (SNR 9.63 → 16.23 dB) |
-| 학습 장비 / 시간 | RTX 4060 8GB / 약 18분 |
+| config | `configs/mpsenet_4060.yaml` + `--set train.epochs=80` |
+| 학습 epoch / 선택 epoch | 80 / 78 |
+| 선택 가중치의 Val PESQ-WB | 2.8593 (SNR 9.63 → 17.42 dB) |
+| 학습 장비 / 시간 | RTX 4060 8GB / 약 3시간 14분 |
+| 추론 시간 | GPU 164개 약 22초, CPU 파일당 약 0.8초 |
 
 ## 7. 저장소 구조
 
