@@ -1,8 +1,8 @@
 """제출용 추론: input/ 의 모든 WAV → output/ 에 같은 파일명, 같은 표본 수, 16 kHz 모노로 저장.
 
 예시
-  python infer.py                                         # weights/best.pt, input/ → output/
-  python infer.py --ckpt weights/best.pt --input input --output output
+  python infer.py                                         # 제출 모델(weights/best.pt + best_synth015.pt 앙상블), input/ → output/
+  python infer.py --ckpt weights/best.pt weights/best_synth015.pt --input input --output output
   python infer.py --ckpt weights/a.pt weights/b.pt        # 여러 가중치의 파형 평균 (앙상블)
 
 추론 중 네트워크 다운로드는 없습니다. 실행이 끝나면 출력 형식을 자동 검사합니다.
@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 from src.audio import SAMPLE_RATE, read_wav, write_wav  # noqa: E402
 from src.checkpoint import load_model  # noqa: E402
 
+SUBMISSION_CKPTS = ("best.pt", "best_synth015.pt")  # 제출 모델: 두 MP-SENet의 출력 파형 평균
 MIN_SAMPLES = SAMPLE_RATE // 10  # 0.1초보다 짧은 입력은 0으로 늘려서 처리
 
 
@@ -58,7 +59,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--input", default="input", type=Path)
     parser.add_argument("--output", default="output", type=Path)
-    parser.add_argument("--ckpt", nargs="+", default=[str(ROOT / "weights" / "best.pt")])
+    parser.add_argument("--ckpt", nargs="+", default=[str(ROOT / "weights" / n) for n in SUBMISSION_CKPTS])
     parser.add_argument("--device", default="auto", help="auto | cuda | cpu")
     parser.add_argument("--subtype", default="PCM_16",
                         help="저장 형식 (PCM_16 | FLOAT | same: 입력과 같게). 기본 PCM_16")
