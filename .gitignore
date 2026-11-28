@@ -24,3 +24,6 @@ __pycache__/
 # 로컬 평가 결과·로그
 weights/eval_*/
 *.log
+
+# 문서·실험 기록: 로컬에만 보관
+docs/
