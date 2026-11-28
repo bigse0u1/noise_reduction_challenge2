@@ -28,6 +28,22 @@ nohup python scripts/run_queue.py experiments/queue.yaml > runs/queue.log 2>&1 &
 - 잡음 종류·SNR별 분석: `python evaluate.py --ckpt runs/<실행>/best.pt`
 - 후처리 실험: `python scripts/sweep_mix.py --ckpt <가중치>`
 
+## ▶ 2회차 제출 후보 (2026-11-28 아침 기준)
+
+**CRN 200 epoch × 3개 앙상블**: val PESQ-WB **2.616** / SNR **16.72 dB** (1회차 2.430 / 16.23 dB 대비 +0.186)
+
+| 가중치 | 설정 | 단독 val |
+| :--- | :--- | ---: |
+| `runs/crn_ep200_20261127T193940/best.pt` | 200 epoch, seed 42 | 2.553 |
+| `runs/crn_ep200_seed1_20261127T202739/best.pt` | 200 epoch, seed 1 | 2.554 |
+| `runs/crn_ep200_synth015_20261127T233423/best.pt` | 200 epoch, 합성 잡음 15% | 2.521 |
+
+- 근거: E5(200 epoch, seed 2개로 확인), 앙상블, E10(합성 잡음이 처음 보는 잡음에 +0.23). 세 번째 모델은 val은 조금 낮지만 앙상블 val을 떨어뜨리지 않으면서 처음 보는 잡음 대비를 더해 줍니다.
+- 제출 리허설(`scripts/submission_dry_run.sh` + 위 3개): 164개 출력 형식 검사 통과, PESQ 2.616 재현 확인.
+- 크기: 8.8MB × 3 = 26MB (파일당 100MB 미만이라 Git LFS 불필요).
+- 적용 방법(팀 확인 후): 3개를 `weights/crn_ep200_s42.pt`, `weights/crn_ep200_s1.pt`, `weights/crn_ep200_synth015.pt`로 복사하고 README의 추론 명령을 `--ckpt` 3개로 바꿉니다.
+- MP-SENet(E7)은 학습 중이라(13시경 완료 예상) 결과에 따라 후보가 바뀔 수 있습니다.
+
 ## 제출 이력
 
 | 회차 | 날짜 | 커밋 | 모델 | Val PESQ-WB | Val SNR (dB) | 이전 대비 변경 |
@@ -187,6 +203,14 @@ CRN 기본 설정에서 한 가지씩만 바꿔 비교합니다. 결과는 [resu
 
 - 기존 잡음끼리 섞어 새 조합을 만드는 것도 처음 보는 잡음에 효과가 있지만, 완전히 새로운 스펙트럼 모양을 만드는 합성 잡음이 2배 효과적입니다.
 - 두 방법은 서로 다른 다양성을 주므로 함께 쓰는 실험(`lo_synth03_noise2`)을 큐에 추가했습니다.
+
+**`crn_ep200_synth015` (전체 잡음, 합성 15%, 200 epoch)**: val **2.521** (합성 없는 200 epoch 대비 −0.03, E10d 예상과 일치)
+
+| 앙상블 구성 (모두 CRN 200 epoch) | Val PESQ-WB | SNR (dB) |
+| :--- | ---: | ---: |
+| seed42 + seed1 | 2.606 | 16.72 |
+| **seed42 + seed1 + synth015** | **2.616** | **16.72** |
+| seed42 + seed1 + synth015 + synth03 | 2.613 | 16.70 |
 
 **E10d 결과 (`lo_synth015`) — 합성 잡음 15%가 가장 좋은 균형** ✅
 
