@@ -181,5 +181,7 @@ class MPSENet(STFTModel):
         real, imag = self.phase_r(p).squeeze(1).float(), self.phase_i(p).squeeze(1).float()
         est_phase = torch.atan2(imag + 1e-8, real + 1e-8)
 
-        est_mag = (mag_c.float() * m).pow(1.0 / self.compress)
+        # 하한 1e-5: 크기가 float32에서 정확히 0이 되면 angle/abs의 기울기가 0×∞ = NaN이 됩니다
+        # (위상 손실이 angle(복원 스펙트럼)을 쓰기 때문). 1e-5는 들리지 않는 수준입니다.
+        est_mag = (mag_c.float() * m).pow(1.0 / self.compress).clamp_min(1e-5)
         return torch.polar(est_mag, est_phase).transpose(1, 2)

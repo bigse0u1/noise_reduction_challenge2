@@ -90,7 +90,7 @@ def compute_loss(model, criterion, noisy, clean):
 def train_one_epoch(model, ema, loader, criterion, optimizer, scheduler, sched_mode, amp_dtype,
                     grad_clip, device, epoch):
     model.train()
-    totals, count = {}, 0
+    totals, count, skipped = {}, 0, 0
     bar = tqdm(loader, desc=f"epoch {epoch}", leave=False, dynamic_ncols=True)
     for noisy, clean in bar:
         noisy, clean = noisy.to(device, non_blocking=True), clean.to(device, non_blocking=True)
@@ -99,8 +99,14 @@ def train_one_epoch(model, ema, loader, criterion, optimizer, scheduler, sched_m
             loss, parts = compute_loss(model, criterion, noisy, clean)
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
-        if grad_clip:
-            torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
+        grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip or float("inf"))
+        if not (torch.isfinite(loss) and torch.isfinite(grad_norm)):
+            # 손실이나 기울기가 NaN/inf인 스텝은 건너뜁니다 (가중치·EMA 오염 방지). 계속 나오면 중단.
+            skipped += 1
+            optimizer.zero_grad(set_to_none=True)
+            if skipped > max(10, len(loader) // 10):
+                raise RuntimeError(f"epoch {epoch}: NaN/inf 스텝이 {skipped}번 발생해 학습을 중단합니다.")
+            continue
         optimizer.step()
         if sched_mode == "step":
             scheduler.step()
@@ -112,6 +118,8 @@ def train_one_epoch(model, ema, loader, criterion, optimizer, scheduler, sched_m
         for k, v in {"loss": float(loss.detach()), **parts}.items():
             totals[k] = totals.get(k, 0.0) + v * n
         bar.set_postfix(loss=f"{totals['loss'] / count:.4f}")
+    if skipped:
+        print(f"  경고: epoch {epoch}에서 NaN/inf 스텝 {skipped}개를 건너뜀", flush=True)
     return {k: v / count for k, v in totals.items()}
 
 

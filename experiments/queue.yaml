@@ -86,6 +86,8 @@
   note: 전체 잡음 + 합성 잡음 15% + 200 epoch (E10d의 균형점, 제출 후보)
 
 # ── 더 강한 모델 ──
-- name: mpsenet_4060
+# mpsenet_4060 (1차): 10 epoch 2.164까지 오르다 11 epoch에 NaN 발산 → 중단. 크기 하한·NaN 스텝 건너뛰기 추가 후 재실행
+- name: mpsenet_4060_v2
   config: configs/mpsenet_4060.yaml
-  note: MP-SENet 경량판(C48, ff2, Metric 판별기 없음). 크기·위상 병렬 복원 + TS-Conformer
+  set: [train.epochs=80]
+  note: MP-SENet 경량판(C48, ff2, Metric 판별기 없음), NaN 수정 후 재실행. epoch당 약 2.5분이라 80 epoch
