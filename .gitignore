@@ -27,3 +27,6 @@ weights/eval_*/
 
 # 문서·실험 기록: 로컬에만 보관
 docs/
+
+# 외부 데이터 (원본은 출처에서 다시 받음, docs/external_data.md 참고)
+/external/
