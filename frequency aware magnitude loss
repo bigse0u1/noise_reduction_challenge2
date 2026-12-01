@@ -1,0 +1,292 @@
+"""
+fw_loss.py
+Monir et al. 2025 "Frequency-Weighted Training Losses for Phoneme-Level DNN-based
+Speech Enhancement" 에서 프로젝트에 쓸 만한 부분만 구현한 가중 magnitude loss.
+
+차용한 요소
+  1) SIR 기반 TF 가중치: 잡음이 센(SIR 낮은) TF bin에 큰 가중치  (논문 식 4, 5)
+  2) Mel 밴드 단위 평활화: bin 단위 SIR 대신 Mel band 단위로 계산 후 bin으로 복원
+  3) speech-shaped 가중치 |S|^gamma (gamma=0.2): ablation 비교용
+  4) 가중치 정규화(샘플별 평균 1) -> loss 스케일 유지
+
+프로젝트용 안정화 장치 (논문에는 없음)
+  - 가중치 상한 clip(wmax), alpha 블렌딩: w = (1-alpha) + alpha * w_sir
+  - 가중치는 no_grad로 계산 (입력 SIR 기반이라 모델 출력과 무관)
+  - alpha를 학습 중 올릴 수 있게 속성으로 노출 (warm-up)
+
+모드: none | speech | sir | sir_log
+"""
+import torch
+import torch.nn as nn
+
+
+def _mel_bands(n_freq, sr, n_mels):
+    hz = torch.linspace(0, sr / 2, n_freq)
+    mel = 2595.0 * torch.log10(1.0 + hz / 700.0)
+    edges = torch.linspace(0, mel[-1].item(), n_mels + 1)
+    idx = torch.bucketize(mel, edges[1:-1])            # (F,) 값 범위 0..n_mels-1
+    P = torch.zeros(n_mels, n_freq)
+    P[idx, torch.arange(n_freq)] = 1.0
+    P = P / P.sum(1, keepdim=True).clamp_min(1.0)       # band 평균용 행렬
+    return idx, P
+
+
+class TFWeight(nn.Module):
+    def __init__(self, mode="sir_log", n_freq=201, sr=16000, n_mels=32,
+                 gamma=0.2, alpha=0.5, wmax=5.0, temp=10.0, eps=1e-8):
+        super().__init__()
+        assert mode in ("none", "speech", "sir", "sir_log")
+        self.mode, self.gamma, self.alpha = mode, gamma, alpha
+        self.wmax, self.temp, self.eps = wmax, temp, eps
+        idx, P = _mel_bands(n_freq, sr, n_mels)
+        self.register_buffer("idx", idx)
+        self.register_buffer("P", P)
+
+    @torch.no_grad()
+    def forward(self, clean_mag, noise_mag):
+        """clean_mag, noise_mag: (B, F, T) 선형 magnitude. 반환: (B, F, T) 가중치(평균≈1)"""
+        B, F, T = clean_mag.shape
+        if self.mode == "none" or self.alpha <= 0:
+            return clean_mag.new_ones(B, F, T)
+
+        e = self.eps
+        if self.mode == "speech":
+            w = clean_mag.clamp_min(e).pow(self.gamma)
+        else:
+            Pc = torch.einsum("mf,bft->bmt", self.P, clean_mag ** 2)
+            Pn = torch.einsum("mf,bft->bmt", self.P, noise_mag ** 2)
+            if self.mode == "sir":      # 식 (4): softmax(-SIR[dB])
+                sir_db = (10 * torch.log10((Pc + e) / (Pn + e))).clamp(-30, 30)
+                wb = torch.softmax(-sir_db.flatten(1) / self.temp, dim=1)
+                wb = wb.view_as(sir_db) * sir_db[0].numel()
+            else:                       # 식 (5): 1 / SIR (log 변형, 더 완만)
+                wb = ((Pn + e) / (Pc + e)).clamp(1e-3, 1e3)
+            w = wb[:, self.idx, :]      # band -> bin 복원 (B, F, T)
+
+        mean = lambda x: x.mean(dim=(1, 2), keepdim=True).clamp_min(e)
+        w = w / mean(w)
+        w = w.clamp(max=self.wmax)
+        w = w / mean(w)
+        return (1.0 - self.alpha) + self.alpha * w
+
+
+def weighted_mag_loss(est_mag_c, clean_mag_c, w=None):
+    """압축(power-law) magnitude 영역의 가중 MSE. w: (B,F,T) 또는 None"""
+    err = (est_mag_c - clean_mag_c) ** 2
+    if w is not None:
+        err = err * w
+    return err.mean()
+
+
+if __name__ == "__main__":
+    torch.manual_seed(0)
+    B, F, T = 4, 201, 321
+    clean = torch.rand(B, F, T) * torch.linspace(1, 0.05, F).view(1, F, 1)
+    noise = torch.rand(B, F, T) * 0.3
+    for mode in ("none", "speech", "sir", "sir_log"):
+        w = TFWeight(mode)(clean, noise)
+        print(f"{mode:8s} mean={w.mean():.3f} min={w.min():.3f} max={w.max():.3f} "
+              f"finite={torch.isfinite(w).all().item()}")
+
+
+
+
+
+
+
+
+
+
+"""
+train_fw.py
+MP-SENet 계열 모델용 학습 스크립트 (frequency-weighted magnitude loss 적용).
+
+가정하는 모델 인터페이스 (MP-SENet 방식):
+    mag_g_c, pha_g, *_ = model(noisy_mag_c, noisy_pha)   # 입력/출력 모두 (B, F, T)
+    mag_c = |STFT|^0.3 (압축 magnitude), 파라미터: n_fft=400, hop=100, win=400
+모델은 조원 코드에서 불러옵니다:  --model "SRC.모듈경로:빌드함수명"
+    (빌드함수는 인자 없이 nn.Module을 반환해야 함. 다르면 build_model()만 수정)
+
+실행 예)
+  python train_fw.py --model "SRC.model:build_mpsenet_lite" \
+      --noisy_dir data/train/noisy --clean_dir data/train/clean \
+      --val_noisy_dir data/val/noisy --val_clean_dir data/val/clean \
+      --weight_mode sir_log --alpha 0.5 --out ckpt_fw_sirlog
+
+ablation: --weight_mode none / speech / sir / sir_log  (나머지는 동일하게 고정)
+"""
+import argparse, glob, importlib, math, os, random
+import numpy as np
+import soundfile as sf
+import torch
+from torch.utils.data import Dataset, DataLoader
+
+from fw_loss import TFWeight, weighted_mag_loss
+
+try:
+    from pesq import pesq as pesq_fn
+except ImportError:
+    pesq_fn = None
+
+N_FFT, HOP, WIN, CF, SR = 400, 100, 400, 0.3, 16000
+
+
+# ---------------- STFT 유틸 ----------------
+def stft(y, window):
+    return torch.stft(y, N_FFT, HOP, WIN, window, center=True, return_complex=True)
+
+
+def mag_pha(spec):
+    mag = torch.sqrt(spec.real ** 2 + spec.imag ** 2 + 1e-9)   # sqrt(0) gradient NaN 방지
+    return mag, torch.atan2(spec.imag, spec.real)
+
+
+def to_wave(mag_c, pha, window, length):
+    spec = torch.polar(mag_c.clamp_min(1e-9) ** (1.0 / CF), pha)
+    return torch.istft(spec, N_FFT, HOP, WIN, window, center=True, length=length)
+
+
+# ---------------- 데이터 ----------------
+class PairDataset(Dataset):
+    def __init__(self, noisy_dir, clean_dir, segment=32000, train=True):
+        self.files = sorted(os.path.basename(p) for p in glob.glob(os.path.join(noisy_dir, "*.wav")))
+        self.nd, self.cd, self.seg, self.train = noisy_dir, clean_dir, segment, train
+
+    def __len__(self):
+        return len(self.files)
+
+    def __getitem__(self, i):
+        n, _ = sf.read(os.path.join(self.nd, self.files[i]), dtype="float32")
+        c, _ = sf.read(os.path.join(self.cd, self.files[i]), dtype="float32")
+        L = min(len(n), len(c)); n, c = n[:L], c[:L]
+        if self.train:
+            if L >= self.seg:
+                s = random.randint(0, L - self.seg); n, c = n[s:s + self.seg], c[s:s + self.seg]
+            else:
+                pad = self.seg - L; n, c = np.pad(n, (0, pad)), np.pad(c, (0, pad))
+        norm = np.sqrt(len(n) / (np.sum(n ** 2) + 1e-8))        # noisy 기준 RMS 정규화
+        return torch.from_numpy(n * norm), torch.from_numpy(c * norm), float(norm)
+
+
+def build_model(spec):
+    mod, fn = spec.split(":")
+    return getattr(importlib.import_module(mod), fn)()
+
+
+# ---------------- loss ----------------
+def anti_wrap(x):
+    return torch.abs(x - 2 * math.pi * torch.round(x / (2 * math.pi)))
+
+
+def compute_loss(model, wfn, noisy, clean, window, args):
+    n_spec, c_spec = stft(noisy, window), stft(clean, window)
+    n_mag, n_pha = mag_pha(n_spec)
+    c_mag, c_pha = mag_pha(c_spec)
+    n_mag_c, c_mag_c = n_mag ** CF, c_mag ** CF
+
+    out = model(n_mag_c, n_pha)
+    g_mag_c, g_pha = out[0], out[1]
+
+    # TF 가중치: 입력 SIR 기반 (클린/잡음은 학습 시 알려져 있음)
+    noise_mag, _ = mag_pha(stft(noisy - clean, window))
+    w = wfn(c_mag, noise_mag)
+
+    l_mag = weighted_mag_loss(g_mag_c, c_mag_c, w)
+    l_pha = anti_wrap(g_pha - c_pha).mean()
+    g_com = torch.stack([g_mag_c * torch.cos(g_pha), g_mag_c * torch.sin(g_pha)], -1)
+    c_com = torch.stack([c_mag_c * torch.cos(c_pha), c_mag_c * torch.sin(c_pha)], -1)
+    l_com = ((g_com - c_com) ** 2).mean()
+
+    total = args.l_mag * l_mag + args.l_pha * l_pha + args.l_com * l_com
+    return total, dict(mag=l_mag.item(), pha=l_pha.item(), com=l_com.item(), w_max=w.max().item())
+
+
+# ---------------- 검증 ----------------
+@torch.no_grad()
+def validate(model, loader, window, dev):
+    model.eval()
+    scores = []
+    for noisy, clean, norm in loader:
+        noisy = noisy.to(dev)
+        n_mag, n_pha = mag_pha(stft(noisy, window))
+        out = model(n_mag ** CF, n_pha)
+        est = to_wave(out[0], out[1], window, noisy.shape[-1]).cpu().numpy()[0] / norm.item()
+        ref = clean.numpy()[0] / norm.item()
+        if pesq_fn is not None:
+            try:
+                scores.append(pesq_fn(SR, ref, est, "wb"))
+            except Exception:
+                pass
+        else:
+            scores.append(-float(np.mean((est - ref) ** 2)))   # pesq 미설치 시 -MSE로 대체
+    model.train()
+    return float(np.mean(scores)) if scores else float("nan")
+
+
+# ---------------- main ----------------
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--noisy_dir", required=True); ap.add_argument("--clean_dir", required=True)
+    ap.add_argument("--val_noisy_dir", required=True); ap.add_argument("--val_clean_dir", required=True)
+    ap.add_argument("--out", default="ckpt_fw")
+    ap.add_argument("--weight_mode", default="sir_log", choices=["none", "speech", "sir", "sir_log"])
+    ap.add_argument("--alpha", type=float, default=0.5, help="가중치 최대 반영 비율(0=균일)")
+    ap.add_argument("--warmup_epochs", type=int, default=5, help="이 epoch까지 alpha를 0->alpha로 증가")
+    ap.add_argument("--wmax", type=float, default=5.0)
+    ap.add_argument("--n_mels", type=int, default=32)
+    ap.add_argument("--l_mag", type=float, default=0.9)
+    ap.add_argument("--l_pha", type=float, default=0.3)
+    ap.add_argument("--l_com", type=float, default=0.1)
+    ap.add_argument("--epochs", type=int, default=100)
+    ap.add_argument("--bs", type=int, default=8)
+    ap.add_argument("--lr", type=float, default=5e-4)
+    ap.add_argument("--clip", type=float, default=5.0)
+    ap.add_argument("--seed", type=int, default=0)
+    args = ap.parse_args()
+
+    random.seed(args.seed); np.random.seed(args.seed); torch.manual_seed(args.seed)
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    os.makedirs(args.out, exist_ok=True)
+
+    model = build_model(args.model).to(dev)
+    window = torch.hann_window(WIN).to(dev)
+    wfn = TFWeight(args.weight_mode, n_freq=N_FFT // 2 + 1, sr=SR, n_mels=args.n_mels,
+                   alpha=0.0, wmax=args.wmax).to(dev)
+
+    tr = DataLoader(PairDataset(args.noisy_dir, args.clean_dir, train=True), batch_size=args.bs,
+                    shuffle=True, num_workers=4, drop_last=True)
+    va = DataLoader(PairDataset(args.val_noisy_dir, args.val_clean_dir, train=False), batch_size=1)
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.8, 0.99))
+    sched = torch.optim.lr_scheduler.ExponentialLR(opt, gamma=0.99)
+
+    best, skipped = -1e9, 0
+    for ep in range(args.epochs):
+        # alpha warm-up: 초반엔 균일 가중치(=기존 loss)로 학습
+        wfn.alpha = args.alpha * min(1.0, ep / max(1, args.warmup_epochs))
+        for it, (noisy, clean, _) in enumerate(tr):
+            noisy, clean = noisy.to(dev), clean.to(dev)
+            loss, info = compute_loss(model, wfn, noisy, clean, window, args)
+            opt.zero_grad(set_to_none=True)
+            if not torch.isfinite(loss):
+                skipped += 1; continue
+            loss.backward()
+            gn = torch.nn.utils.clip_grad_norm_(model.parameters(), args.clip)
+            if not torch.isfinite(gn):                    # 비유한 gradient step 건너뛰기
+                opt.zero_grad(set_to_none=True); skipped += 1; continue
+            opt.step()
+            if it % 100 == 0:
+                print(f"ep{ep} it{it} loss={loss.item():.4f} {info} alpha={wfn.alpha:.2f} skipped={skipped}")
+        sched.step()
+
+        score = validate(model, va, window, dev)
+        print(f"[val] ep{ep} {'PESQ-WB' if pesq_fn else '-MSE'}={score:.4f}")
+        torch.save(model.state_dict(), os.path.join(args.out, "last.pt"))
+        if score > best:
+            best = score
+            torch.save(model.state_dict(), os.path.join(args.out, "best.pt"))
+            print(f"  -> best 갱신 ({best:.4f})")
+
+
+if __name__ == "__main__":
+    main()
