@@ -1,0 +1,101 @@
+"""
+hard_mining.py
+Hard sample mining 모듈. 두 가지를 구현하고, 같이 쓰거나 따로 쓸 수 있다.
+
+(A) Adaptive Focal Training (Ge et al., 2022, arXiv 2211.12097)  -- "local": 배치 내 loss 재가중
+    논문 식(3):  L_AFT = sum_i L_i * sin( pi/2 * (L_i - mu)/sigma )   (mu, sigma = 배치 평균/표준편차)
+    주의: 식을 그대로 쓰면 z=(L_i-mu)/sigma 가 음수(쉬운 샘플)이거나 z>2 일 때 sin 값이
+          음수가 되어, 해당 샘플의 loss를 오히려 키우는(최대화) 방향이 된다.
+          그래서 기본 모드(aft)는 z를 clip 하고 양수 가중치로 바꾼 안전 버전을 쓴다:
+              w_i = 1 + beta * sin( pi/2 * clip(z, -zc, zc) / zc ),   배치 평균 1로 정규화
+          (aft_raw = 논문 식 그대로, 재현/ablation 용. 불안정할 수 있음)
+    두 단계 학습(stage1: 일반 loss -> stage2: AFT)은 mining_strength()로 구현.
+
+(B) EMA 기반 재샘플링 -- Wang et al., ICASSP 2022 의 "global" 아이디어를 loss-EMA로 단순화
+    샘플별 hardness의 EMA를 추적해 hard 샘플의 샘플링 확률을 올린다.
+    복원 불가능한 샘플에 끌려가지 않도록 상한(cap)과 균일 분포 혼합(lam)을 둔다.
+    (원 논문은 화자 특성으로 hard를 찾지만, 여기서는 loss EMA를 사용)
+
+hardness는 반드시 '주파수 가중이 적용되지 않은' 샘플별 loss로 계산할 것 (train_fw.py가 그렇게 함).
+"""
+import torch
+from torch.utils.data import WeightedRandomSampler
+
+
+def mining_strength(epoch, stage1_epochs, ramp_epochs):
+    """0 (stage1: mining 꺼짐) -> 1 (stage2 완전 적용). stage1 이후 ramp_epochs 동안 선형 증가"""
+    if epoch < stage1_epochs:
+        return 0.0
+    return min(1.0, (epoch - stage1_epochs + 1) / max(1, ramp_epochs))
+
+
+@torch.no_grad()
+def aft_weights(hardness, mode="aft", beta=0.5, zclip=1.5, strength=1.0, eps=1e-6):
+    """hardness: (B,) 샘플별 loss(detach). 반환: (B,) 가중치 (aft는 평균 1, 양수)"""
+    ones = torch.ones_like(hardness)
+    if mode == "none" or strength <= 0 or hardness.numel() < 2:
+        return ones
+    h = torch.nan_to_num(hardness, nan=0.0, posinf=0.0, neginf=0.0)
+    z = (h - h.mean()) / h.std().clamp_min(eps)
+    if mode == "aft_raw":                       # 논문 식(3) 그대로 (음수 가중치 가능)
+        raw = torch.sin(0.5 * torch.pi * z)
+        return (1 - strength) + strength * raw
+    zc = z.clamp(-zclip, zclip) / zclip         # [-1, 1]
+    w = 1.0 + (beta * strength) * torch.sin(0.5 * torch.pi * zc)   # [1-b, 1+b], 단조 증가
+    return w / w.mean().clamp_min(eps)
+
+
+class HardnessTracker:
+    """샘플(파일)별 hardness EMA 추적 + 재샘플링 분포 생성"""
+
+    def __init__(self, n, decay=0.9):
+        self.n, self.decay = n, decay
+        self.ema = torch.full((n,), float("nan"))
+
+    @torch.no_grad()
+    def update(self, idx, hardness):
+        idx = idx.detach().cpu().long()
+        h = torch.nan_to_num(hardness.detach().float().cpu(), nan=0.0, posinf=0.0, neginf=0.0)
+        old = self.ema[idx]
+        self.ema[idx] = torch.where(torch.isnan(old), h, self.decay * old + (1 - self.decay) * h)
+
+    def probs(self, strength=1.0, lam=0.5, cap=3.0, floor=0.5, min_seen=0.5):
+        """
+        p = (1 - lam*s) * uniform + lam*s * p_hard
+        p_hard ∝ clip(ema / median, floor, cap)   -> 상한 cap으로 극단적 샘플 쏠림 방지
+        아직 대부분의 샘플을 못 봤으면(min_seen 미만) 균일 분포.
+        """
+        N = self.n
+        uni = torch.full((N,), 1.0 / N)
+        seen = ~torch.isnan(self.ema)
+        if strength <= 0 or seen.float().mean() < min_seen:
+            return uni
+        med = self.ema[seen].median().clamp_min(1e-8)
+        s = (torch.nan_to_num(self.ema, nan=med.item()) / med).clamp(floor, cap)
+        p_hard = s / s.sum()
+        a = float(lam) * float(strength)
+        return (1 - a) * uni + a * p_hard
+
+    def sampler(self, **kw):
+        p = self.probs(**kw)
+        return WeightedRandomSampler(p.double(), num_samples=self.n, replacement=True)
+
+    def top_share(self, frac=0.1, **kw):
+        """로그용: 확률 상위 frac 샘플이 차지하는 샘플링 비율"""
+        p = self.probs(**kw)
+        k = max(1, int(self.n * frac))
+        return p.topk(k).values.sum().item()
+
+
+if __name__ == "__main__":
+    torch.manual_seed(0)
+    h = torch.tensor([0.5, 0.6, 0.7, 0.8, 2.5, 0.55, 0.65, 0.75])
+    for m in ("none", "aft", "aft_raw"):
+        print(m, aft_weights(h, m, beta=0.5, strength=1.0).numpy().round(3))
+    print("strength:", [mining_strength(e, 10, 3) for e in (0, 9, 10, 11, 12, 20)])
+
+    tr = HardnessTracker(100)
+    print("초기 확률 균일:", torch.allclose(tr.probs(), torch.full((100,), 0.01)))
+    idx = torch.arange(100)
+    tr.update(idx, torch.rand(100) + torch.where(idx < 10, 3.0, 0.0))   # 앞 10개가 hard
+    print("hard 10% 샘플링 비율:", round(tr.top_share(0.1), 3), "(균일이면 0.100)")
