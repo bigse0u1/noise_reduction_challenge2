@@ -26,7 +26,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
+import torch.nn.functional as F
 import yaml
+from pesq import pesq
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
@@ -36,6 +38,7 @@ from src.checkpoint import save_inference_checkpoint
 from src.data import EvalDataset, PairedSpeech, TrainDataset, concat_splits
 from src.losses import EnhancementLoss
 from src.models import build_model
+from src.models.official_mpsenet.discriminator import MetricDiscriminator
 
 
 # ───────────────────────── 설정 ─────────────────────────
@@ -84,11 +87,75 @@ def compute_loss(model, criterion, noisy, clean):
     est_spec = model(noisy)
     clean_spec = model.stft(clean)
     est_wave = model.istft(est_spec, noisy.shape[-1])
-    return criterion(est_spec, clean_spec, est_wave, clean)
+    est_spec_hat = model.stft(est_wave) if "consistency" in criterion.weights else None
+    loss, parts = criterion(est_spec, clean_spec, est_wave, clean, est_spec_hat)
+    return loss, parts, est_wave
+
+
+class MetricGAN:
+    """MP-SENet 공식 학습의 Metric 판별기 (train.metric_gan).
+
+    판별기 D(깨끗한 크기, 비교 크기)는 정규화 PESQ (PESQ-1)/3.5를 맞히도록 학습하고 (깨끗한 음성끼리는 1),
+    생성기는 D(깨끗한, 복원)이 1이 되도록 하는 손실을 weight만큼 더합니다 → PESQ를 직접 높이는 방향.
+    공식 코드와 같이 판별기 입력은 에너지 정규화(입력 noisy 기준)한 파형의 압축 크기(^0.3)입니다.
+    """
+
+    def __init__(self, cfg: dict, model, device, lr: float, betas):
+        self.weight = float(cfg.get("weight", 0.05))
+        self.start_epoch = int(cfg.get("start_epoch", 1))  # 이 epoch부터 생성기에 metric 손실 적용 (그 전엔 판별기만 학습)
+        self.compress = float(cfg.get("compress", 0.3))
+        self.disc = MetricDiscriminator().to(device)
+        self.optim = torch.optim.AdamW(self.disc.parameters(), lr=float(cfg.get("lr", lr)), betas=tuple(betas))
+        self.model = model
+
+    def _mag(self, wave, nf):
+        with torch.autocast(device_type=wave.device.type, enabled=False):
+            spec = self.model.stft(wave.float() * nf[:, None])
+            return torch.sqrt(spec.real ** 2 + spec.imag ** 2 + 1e-9).pow(self.compress)
+
+    def step(self, noisy, clean, est_wave, epoch):
+        """판별기 1스텝 학습 후, 생성기에 더할 metric 손실(또는 None)과 기록값을 돌려줍니다."""
+        nf = self.model._norm(noisy) if hasattr(self.model, "_norm") else noisy.new_ones(noisy.shape[0])
+        nf = nf.detach().float()
+        clean_mag, est_mag = self._mag(clean, nf), self._mag(est_wave, nf)
+        c, e = clean.detach().float().cpu().numpy(), est_wave.detach().float().cpu().numpy()
+        q = []
+        for ci, ei in zip(c, e):
+            try:
+                q.append(pesq(16000, ci, ei, "wb"))
+            except Exception:  # 무음 구간 등으로 계산 실패 → 이번 배치는 PESQ 항 없이
+                q = None
+                break
+        ones = torch.ones(noisy.shape[0], device=noisy.device)
+
+        self.disc.train()
+        self.optim.zero_grad(set_to_none=True)
+        loss_d = F.mse_loss(self.disc(clean_mag, clean_mag).flatten(), ones)
+        if q is not None:
+            target = (torch.tensor(q, device=noisy.device, dtype=torch.float32) - 1) / 3.5
+            loss_d = loss_d + F.mse_loss(self.disc(clean_mag, est_mag.detach()).flatten(), target)
+        loss_d.backward()
+        self.optim.step()
+
+        logs = {"disc": float(loss_d.detach())}
+        if q is not None:
+            logs["pesq_seg"] = float(np.mean(q))
+        if epoch < self.start_epoch:
+            return None, logs
+        loss_g = F.mse_loss(self.disc(clean_mag, est_mag).flatten(), ones)
+        logs["metric"] = float(loss_g.detach())
+        return self.weight * loss_g, logs
+
+    def state_dict(self):
+        return {"disc": self.disc.state_dict(), "optim": self.optim.state_dict()}
+
+    def load_state_dict(self, state):
+        self.disc.load_state_dict(state["disc"])
+        self.optim.load_state_dict(state["optim"])
 
 
 def train_one_epoch(model, ema, loader, criterion, optimizer, scheduler, sched_mode, amp_dtype,
-                    grad_clip, device, epoch):
+                    grad_clip, device, epoch, gan: MetricGAN | None = None):
     model.train()
     totals, count, skipped = {}, 0, 0
     bar = tqdm(loader, desc=f"epoch {epoch}", leave=False, dynamic_ncols=True)
@@ -96,7 +163,12 @@ def train_one_epoch(model, ema, loader, criterion, optimizer, scheduler, sched_m
         noisy, clean = noisy.to(device, non_blocking=True), clean.to(device, non_blocking=True)
         with torch.autocast(device_type=device.type, dtype=amp_dtype or torch.float32,
                             enabled=amp_dtype is not None):
-            loss, parts = compute_loss(model, criterion, noisy, clean)
+            loss, parts, est_wave = compute_loss(model, criterion, noisy, clean)
+        if gan is not None:
+            loss_metric, gan_logs = gan.step(noisy, clean, est_wave, epoch)
+            parts.update(gan_logs)
+            if loss_metric is not None:
+                loss = loss + loss_metric
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
         grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip or float("inf"))
@@ -217,6 +289,8 @@ def main():
     ema_decay = tcfg.get("ema_decay")
     ema = (AveragedModel(model, multi_avg_fn=get_ema_multi_avg_fn(ema_decay), use_buffers=True)
            if ema_decay else None)
+    gan = (MetricGAN(tcfg["metric_gan"], model, device, tcfg["lr"], tcfg.get("betas", (0.8, 0.99)))
+           if tcfg.get("metric_gan") else None)
 
     start_epoch, best_pesq, best_epoch, stale, history = 1, -math.inf, 0, 0, []
     if resume_state is not None:
@@ -225,6 +299,8 @@ def main():
         scheduler.load_state_dict(resume_state["scheduler"])
         if ema is not None and resume_state.get("ema"):
             ema.load_state_dict(resume_state["ema"])
+        if gan is not None and resume_state.get("metric_gan"):
+            gan.load_state_dict(resume_state["metric_gan"])
         start_epoch = resume_state["epoch"] + 1
         best_pesq, best_epoch = resume_state["best_pesq"], resume_state["best_epoch"]
         stale, history = resume_state["stale"], resume_state["history"]
@@ -240,7 +316,7 @@ def main():
     for epoch in range(start_epoch, tcfg["epochs"] + 1):
         lr = optimizer.param_groups[0]["lr"]
         train_stats = train_one_epoch(model, ema, train_loader, criterion, optimizer, scheduler, sched_mode,
-                                      amp_dtype, tcfg.get("grad_clip"), device, epoch)
+                                      amp_dtype, tcfg.get("grad_clip"), device, epoch, gan)
         row = {"epoch": epoch, "lr": lr, **{f"train_{k}": v for k, v in train_stats.items()}}
 
         if epoch % val_every == 0 or epoch == tcfg["epochs"]:
@@ -269,6 +345,7 @@ def main():
         torch.save({"config": cfg, "epoch": epoch, "model": model.state_dict(),
                     "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
                     "ema": ema.state_dict() if ema is not None else None, "best_pesq": best_pesq,
+                    "metric_gan": gan.state_dict() if gan is not None else None,
                     "best_epoch": best_epoch, "stale": stale, "history": history}, run_dir / "last.pt")
 
         if patience and epoch >= tcfg.get("min_epochs", 0) and stale >= patience:

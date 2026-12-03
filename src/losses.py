@@ -56,7 +56,7 @@ class EnhancementLoss(nn.Module):
     def __init__(self, weights: dict[str, float], compress: float = 0.3,
                  mrstft_resolutions=((512, 128), (1024, 256), (256, 64))):
         super().__init__()
-        unknown = set(weights) - {"log_mag_l1", "mag", "complex", "time_l1", "mrstft", "sisdr", "phase"}
+        unknown = set(weights) - {"log_mag_l1", "mag", "complex", "time_l1", "mrstft", "sisdr", "phase", "consistency"}
         if unknown:
             raise KeyError(f"알 수 없는 손실 항목: {sorted(unknown)}")
         self.weights = {k: float(v) for k, v in weights.items() if v}
@@ -64,7 +64,8 @@ class EnhancementLoss(nn.Module):
         self.resolutions = [tuple(r) for r in mrstft_resolutions]
 
     def forward(self, est_spec: torch.Tensor, clean_spec: torch.Tensor,
-                est_wave: torch.Tensor, clean_wave: torch.Tensor):
+                est_wave: torch.Tensor, clean_wave: torch.Tensor, est_spec_hat: torch.Tensor | None = None):
+        """est_spec_hat: 복원 파형을 다시 STFT한 스펙트럼 (consistency 손실용, 없으면 그 항은 건너뜀)."""
         terms: dict[str, torch.Tensor] = {}
         w = self.weights
         if "log_mag_l1" in w:
@@ -86,6 +87,10 @@ class EnhancementLoss(nn.Module):
             terms["mrstft"] = total / len(self.resolutions)
         if "phase" in w:
             terms["phase"] = phase_loss(est_spec, clean_spec)
+        if "consistency" in w and est_spec_hat is not None:
+            # STFT 일관성 (MP-SENet 공식 학습의 loss_stft): 추정 스펙트럼과 그 iSTFT→STFT 결과의 압축 복소 MSE
+            e, r = _compress(est_spec, self.compress), _compress(est_spec_hat, self.compress)
+            terms["consistency"] = F.mse_loss(torch.view_as_real(e), torch.view_as_real(r))
         if "sisdr" in w:
             terms["sisdr"] = -si_sdr(est_wave, clean_wave).mean()
 

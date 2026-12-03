@@ -1,6 +1,6 @@
 """보고서용 스펙트로그램 비교 그림: Noisy · Clean · 모델별 복원을 같은 축·색 범위로 나란히 그립니다.
 
-  python scripts/plot_compare.py --ckpt weights/baseline_mask_cnn.pt weights/best.pt --labels CNN CRN
+  python scripts/plot_compare.py --ckpt weights/baseline_mask_cnn.pt weights/best.pt --labels CNN MP-SENet
   python scripts/plot_compare.py --ckpt weights/best.pt --index 12 40      # 검증셋 행 번호 지정
   python scripts/plot_compare.py --ckpt weights/best.pt --worst 3           # 개선량이 가장 작은 3개
 

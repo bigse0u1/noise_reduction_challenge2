@@ -135,3 +135,7 @@
 - name: mfgan_ft_ext
   config: configs/mossformergan_ft.yaml
   note: MossFormerGAN 제로샷 → ext08_ko 잡음 조합 미세조정, lr 5e-5, batch 1, 8 epoch (E21)
+# ── 공식 학습 구성 전부: Metric 판별기 + 일관성 손실 (2026-12-03, E22) ──
+- name: official_ft_gan
+  config: configs/mpsenet_official_ft_gan.yaml
+  note: E19 + MetricGAN 판별기(weight 0.05, 2 epoch부터) + consistency 0.2, complex 0.2 (공식 손실 가중치)
