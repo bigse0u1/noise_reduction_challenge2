@@ -10,5 +10,5 @@ rm -rf "$DRY"
 mkdir -p "$DRY/input"
 cp validation/noisy/*.wav "$DRY/input/"
 
-python infer.py --input "$DRY/input" --output "$DRY/output" ${1:+--ckpt "$@"}
+python infer.py --input "$DRY/input" --output "$DRY/output" ${1:+--ckpt "$@"}   # 비율 지정은 infer.py --ens-weights
 python evaluate.py --enhanced-dir "$DRY/output" --out "$DRY/eval"

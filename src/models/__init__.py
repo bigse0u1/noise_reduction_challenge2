@@ -9,11 +9,15 @@ from .base import STFTModel
 from .crn import CRN
 from .mask_cnn import MaskCNN
 from .mpsenet import MPSENet
+from .mpsenet_official import MPSENetOfficial
+from .mossformergan import MossFormerGANSE
 
 MODELS = {
     "mask_cnn": MaskCNN,
     "crn": CRN,
     "mpsenet": MPSENet,
+    "mpsenet_official": MPSENetOfficial,
+    "mossformergan": MossFormerGANSE,
 }
 
 

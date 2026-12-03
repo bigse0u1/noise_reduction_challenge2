@@ -30,3 +30,7 @@ docs/
 
 # 외부 데이터 (원본은 출처에서 다시 받음, docs/external_data.md 참고)
 /external/
+
+# 공개 사전학습 가중치 원본·변환본 (학습 재현용, README 6절에서 다시 받음). 제출 가중치는 weights/*_ft.pt
+weights/pretrained/
+weights/mossformergan_zeroshot.pt

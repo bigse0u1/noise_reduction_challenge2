@@ -201,6 +201,14 @@ def main():
 
     # 모델·손실·최적화
     model = build_model(cfg["model"]["name"], **cfg["model"].get("kwargs", {})).to(device)
+    if tcfg.get("init_from") and resume_state is None:
+        # 사전학습 가중치로 시작 (공식 MP-SENet 체크포인트는 {'generator': ...} 형식 → model.net 에 넣음)
+        init = torch.load(tcfg["init_from"], map_location="cpu", weights_only=True)
+        if "generator" in init:
+            model.net.load_state_dict(init["generator"])
+        else:
+            model.load_state_dict(init.get("state_dict", init))
+        print(f"초기 가중치: {tcfg['init_from']}")
     n_params = sum(p.numel() for p in model.parameters())
     criterion = EnhancementLoss(cfg["loss"], **cfg.get("loss_options", {}))
     optimizer = torch.optim.AdamW(model.parameters(), lr=tcfg["lr"], betas=tuple(tcfg.get("betas", (0.9, 0.999))),
@@ -248,6 +256,10 @@ def main():
                                           val_pesq_wb=val_pesq, ema=ema is not None, config=cfg)
             else:
                 stale += 1
+            if tcfg.get("save_every") and epoch % tcfg["save_every"] == 0:
+                # val(본 잡음) 최고 ≠ 처음 보는 잡음 최고일 수 있어, 에폭별 가중치를 남겨 검증셋으로 고름
+                save_inference_checkpoint(run_dir / f"epoch{epoch:03d}.pt", eval_model, cfg["model"], epoch=epoch,
+                                          val_pesq_wb=val_pesq, ema=ema is not None, config=cfg)
             print(f"epoch {epoch:3d} | lr {lr:.2e} | train {train_stats['loss']:.4f} | val {val_loss:.4f} | "
                   f"PESQ {val_pesq:.4f} | best {best_pesq:.4f} @ {best_epoch}", flush=True)
 

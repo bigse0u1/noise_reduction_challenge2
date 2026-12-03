@@ -122,3 +122,16 @@
   config: configs/mpsenet_4060.yaml
   set: [train.epochs=80, augment.synth_prob=0.1, augment.extra_prob=0.8, augment.mix_prob=0.8, "augment.noise_dirs=[external/musan_split/train, external/babble_train]"]
   note: 외부 잡음 비중을 크게 (재합성 80%, 그중 80% 외부)
+# ── 한국어 babble 추가 (2026-12-02) ──
+# Zeroth-Korean(CC BY 4.0) train 일부로 만든 한국어 babble 300개 추가. 검증: proxy/babble_ko (Zeroth test 화자, 학습 미사용)
+- name: mpsenet_ext08_ko
+  config: configs/mpsenet_4060.yaml
+  set: [train.epochs=80, augment.synth_prob=0.1, augment.extra_prob=0.8, augment.mix_prob=0.8, "augment.noise_dirs=[external/musan_split/train, external/babble_train, external/babble_ko_train]"]
+  note: ext08 + 한국어 babble (외부 잡음 중 사람 목소리 비중 약 1/3 → 약 1/2)
+# ── 공개 사전학습 MP-SENet 미세조정 (2026-12-02, E19) ──
+- name: official_ft_ext
+  config: configs/mpsenet_official_ft.yaml
+  note: 공식 g_best_dns(DNS 사전학습) → ext08_ko 잡음 조합, lr 1e-4, 20 epoch, 2 epoch마다 가중치 저장
+- name: mfgan_ft_ext
+  config: configs/mossformergan_ft.yaml
+  note: MossFormerGAN 제로샷 → ext08_ko 잡음 조합 미세조정, lr 5e-5, batch 1, 8 epoch (E21)

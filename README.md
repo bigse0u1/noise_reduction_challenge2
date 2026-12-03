@@ -4,8 +4,8 @@
 | :--- | :--- |
 | 조 / 팀명 | 15조 / 조교님짱 |
 | 팀원 | 이태경, 김영은, 김윤수 |
-| 제출 회차 | 1회차 |
-| 제출 버전 | submission-1 |
+| 제출 회차 | 2회차 |
+| 제출 버전 | submission-2 (태그) |
 
 16 kHz 모노 잡음 음성에서 배경 잡음을 줄이는 딥러닝 모델의 학습·추론 코드입니다.
 평가 지표는 비공개 테스트셋의 **PESQ-WB 산술평균**입니다.
@@ -16,9 +16,22 @@
 | :--- | :--- | :--- | ---: | :--- |
 | 0 (기준) | 예제 MaskCNN | 노트북 기본 설정, epoch 89 | 1.692 | `weights/baseline_mask_cnn.pt` |
 | 1 | **MP-SENet 경량판 2개 앙상블** (크기·위상 병렬 디코더, 1.0M × 2) | `configs/mpsenet_4060.yaml` 80 epoch 모델 + 같은 설정에 합성 잡음 15% 모델, 출력 파형 평균 | **2.882** | `weights/best.pt` + `weights/best_synth015.pt` |
+| **2** | **MP-SENet(공식, DNS 사전학습) 0.7 + MossFormerGAN(사전학습) 0.3 가중 앙상블** — 둘 다 외부 잡음 포함 혼합으로 미세조정 | `configs/mpsenet_official_ft.yaml` 20 epoch + `configs/mossformergan_ft.yaml` 8 epoch, 출력 파형 가중 평균 | **3.253** | `weights/mpsenet_official_ft.pt` + `weights/mossformergan_ft.pt` |
 | (미제출 후보) | CRN (복소 마스크, 2.2M) | `configs/crn_4060ti.yaml`, 동적 잡음 재합성, epoch 120 | 2.430 | `weights/crn_candidate.pt` |
 
 검증 입력(noisy) 자체의 PESQ-WB는 1.395입니다.
+
+**2회차 방향:** 히든 테스트의 잡음은 모두 train/validation에 없는 종류입니다. 1회차(train 1,296쌍으로 처음부터 학습한 1.0M 모델)는 Val 2.882였지만 히든 2.002로 크게 떨어졌습니다.
+그래서 2회차는 **대규모 데이터로 사전학습된 공개 모델**에서 출발하고, train 음성에 **외부 잡음(MUSAN, babble)을 섞어 미세조정**했습니다. 모델 선택은 Val이 아니라 학습에 쓰지 않은 외부 잡음으로 만든 **검증셋 5종(처음 보는 잡음)의 평균 PESQ-WB**로 했습니다(7절).
+
+| 모델 | Val | 처음 보는 잡음 5종 평균 | babble 영어 | babble 한국어 |
+| :--- | ---: | ---: | ---: | ---: |
+| 1회차 제출 모델 | 2.882 | 2.292 | 1.507 | 1.599 |
+| MP-SENet DNS 사전학습 그대로 | 3.176 | 3.027 | 2.020 | 2.634 |
+| MP-SENet 미세조정 (20 epoch) | 3.215 | 3.197 | 2.552 | 2.932 |
+| MossFormerGAN 사전학습 그대로 | 3.135 | 3.004 | 2.110 | 2.631 |
+| MossFormerGAN 미세조정 (8 epoch) | 3.160 | 3.115 | 2.401 | 2.847 |
+| **2회차 제출: 앙상블 0.7 : 0.3** | **3.253** | **3.233** | **2.574** | **2.986** |
 
 ---
 
@@ -29,10 +42,12 @@
 bash scripts/setup_env.sh && source .venv/bin/activate
 
 # 2) 테스트 WAV를 input/ 에 넣고 실행
-python infer.py --input input --output output --ckpt weights/best.pt weights/best_synth015.pt
+python infer.py --input input --output output
+# 위와 같음: python infer.py --input input --output output --ckpt weights/mpsenet_official_ft.pt weights/mossformergan_ft.pt --ens-weights 0.7 0.3
 ```
 
-- 제출 모델은 MP-SENet 2개의 **앙상블**입니다. `--ckpt`를 생략해도 기본값으로 두 가중치를 함께 씁니다.
+- 제출 모델은 두 모델 출력 파형의 **가중 평균(0.7 : 0.3)**입니다. `--ckpt`를 생략하면 이 구성을 기본으로 씁니다(`infer.py`의 `SUBMISSION`).
+- 파일은 **하나씩** 처리합니다. 공식 MP-SENet 코드는 배치 안의 샘플끼리 섞여 계산되는 구조라서, 여러 파일을 한 배치로 넣으면 결과가 달라집니다.
 
 - `input/`의 모든 `.wav`를 처리해 `output/`에 **같은 파일명, 같은 표본 수, 16 kHz 모노, PCM 16-bit**로 저장합니다.
 - 가중치 파일 하나에 모델 구조와 설정이 모두 들어 있어서, 추론할 때 config 파일이나 추가 다운로드가 필요 없습니다.
@@ -46,7 +61,7 @@ python infer.py --input input --output output --ckpt weights/best.pt weights/bes
 | :--- | :--- |
 | Python | 3.10 – 3.12 권장 |
 | PyTorch | 2.4 이상 (RTX 5090은 CUDA 12.8 이상 빌드) |
-| 기타 | `requirements.txt`, `pesq==0.0.4` |
+| 기타 | `requirements.txt` (MossFormerGAN용 `einops`, `rotary-embedding-torch` 포함), `pesq==0.0.4` |
 
 `pesq`는 C 확장이라 빌드 도구가 필요합니다(Ubuntu: `sudo apt install build-essential`).
 
@@ -64,6 +79,10 @@ validation/{clean,noisy}/*.wav, validation/samples.csv # 164쌍
 ## 4. 학습
 
 ```bash
+# 제출 2 (사전학습 가중치·외부 잡음 준비는 6절 참고)
+python train.py --config configs/mpsenet_official_ft.yaml   # → runs/…/epoch020.pt = weights/mpsenet_official_ft.pt
+python train.py --config configs/mossformergan_ft.yaml      # → runs/…/epoch008.pt = weights/mossformergan_ft.pt
+
 python train.py --config configs/mpsenet_4060.yaml --set train.epochs=80                          # 제출 1-a → weights/best.pt
 python train.py --config configs/mpsenet_4060.yaml --set train.epochs=80 augment.synth_prob=0.15   # 제출 1-b → weights/best_synth015.pt
 python train.py --config configs/crn_4060ti.yaml          # CRN 후보 (RTX 4060 Ti 8GB)
@@ -76,9 +95,18 @@ python train.py --resume runs/<실행폴더>/last.pt
 ```
 
 학습 결과는 `runs/<이름>_<UTC시각>/`에 저장됩니다: `config.yaml`, `history.csv`, `best.pt`(검증 PESQ 최고, 추론용), `last.pt`(이어서 학습용), `summary.json`.
-제출할 가중치는 `weights/`로 복사하고, 앙상블 구성은 `infer.py`의 `SUBMISSION_CKPTS`에 적습니다.
+`train.save_every`를 주면 그 간격마다 `epochNNN.pt`(추론용)도 저장합니다. `train.init_from`은 사전학습 가중치로 모델을 초기화합니다.
+제출할 가중치는 `weights/`로 복사하고, 앙상블 구성과 비율은 `infer.py`의 `SUBMISSION`에 적습니다.
 
-### 사용한 기법
+### 2회차에 사용한 기법
+- **사전학습 모델 미세조정**: 공식 MP-SENet(2.26M, DNS Challenge 학습)과 MossFormerGAN_SE_16K(3.13M)를 그대로 가져와 train clean 음성으로 미세조정했습니다. 잡음은 80% 확률로 외부 잡음(MUSAN free-sound 학습 분할, train 화자로 만든 babble, Zeroth-Korean 한국어 babble), 나머지는 train 잡음 재합성 또는 합성 유색 잡음입니다. SNR은 −5~20 dB, 2초 구간입니다.
+  train 잡음만으로 미세조정하면 Val은 오르지만 처음 보는 잡음 점수는 떨어지는 반면(다른 조 결과와 우리 실험), 외부 잡음을 섞으면 사전학습의 일반화를 지키면서 사람 목소리(babble) 잡음이 크게 좋아졌습니다(+0.3~0.5).
+- 손실: MP-SENet 논문 생성기 손실(압축 크기 0.9, 위상 0.3, 복소 0.1, 파형 L1 0.2). 판별기는 쓰지 않았습니다. 학습률은 처음 학습보다 낮게(1e-4, 5e-5), EMA 사용.
+- 메모리(8GB GPU): 어텐션 가중치를 돌려받지 않도록 바꿔 메모리 효율적인 커널을 쓰고, MossFormerGAN은 블록별 gradient checkpointing을 씁니다. 계산 결과는 원본과 같습니다(공식 추론 코드와 출력 비교로 확인).
+- **가중 앙상블**: 두 모델의 출력 파형을 0.7 : 0.3으로 섞습니다. 비율은 검증셋 5종 평균으로 골랐습니다(1.0 / 0.8 / 0.7 / 0.6 / 0.5 / 0.4 / 0 비교).
+
+### 1회차에 사용한 기법
+
 - **동적 잡음 재합성**: 이 데이터는 `noisy = clean + noise`가 표본 단위로 정확히 성립합니다. 그래서 `noise = noisy − clean`으로 잡음만 분리한 뒤, 다른 clean 음성과 임의 SNR(−5~20 dB)로 다시 섞어 매 epoch 새로운 학습 쌍을 만듭니다(`augment.mix_prob`).
 - 임의 구간 자르기, ±6 dB 레벨 변화
 - **합성 유색 잡음** (`augment.synth_prob`, 제출 1-b): 재합성 잡음의 일부를 1/f^β 스펙트럼·대역별 이득·진폭 변조를 무작위로 준 합성 잡음으로 바꿔, 학습에 없는 잡음에 대비합니다. 잡음 6종을 학습에서 빼는 모의 실험에서 그 잡음들의 점수가 +0.23 올랐습니다.
@@ -94,11 +122,40 @@ python train.py --resume runs/<실행폴더>/last.pt
 
 ```bash
 python evaluate.py --ckpt runs/<실행폴더>/best.pt               # 검증셋 PESQ/SNR + 잡음 종류·SNR별 표
-python evaluate.py --ckpt weights/a.pt weights/b.pt            # 앙상블
+python evaluate.py --ckpt weights/a.pt weights/b.pt            # 앙상블 (같은 비율)
+python evaluate.py --ckpt weights/mpsenet_official_ft.pt weights/mossformergan_ft.pt --ens-weights 0.7 0.3   # 제출 2
+python scripts/eval_proxies.py --ckpt <가중치> --tag <이름>     # 처음 보는 잡음 검증셋 5종 평가 (external/proxy 필요)
 bash scripts/submission_dry_run.sh                             # input/→output/ 제출 리허설 + 채점 (기본: 제출 가중치)
 ```
 
 ## 6. 재현 정보 (제출마다 갱신)
+
+### 제출 2
+
+| 항목 | 값 |
+| :--- | :--- |
+| seed | 42 |
+| config | `configs/mpsenet_official_ft.yaml`, `configs/mossformergan_ft.yaml` |
+| 학습 epoch / 선택 epoch | MP-SENet 20 / 20, MossFormerGAN 8 / 8 (마지막 epoch를 쓰는 고정 규칙. 8 epoch 이후 점수가 평평) |
+| 단독 Val PESQ-WB | MP-SENet 3.215, MossFormerGAN 3.160 |
+| **앙상블 Val PESQ-WB** | **3.2529** (SNR 9.63 → 19.71 dB, `scripts/submission_dry_run.sh`로 확인) |
+| 처음 보는 잡음 검증셋 5종 평균 | 3.233 (1회차 2.292) |
+| 학습 장비 / 시간 | RTX 4060 8GB / MP-SENet 약 1시간 10분, MossFormerGAN 약 2시간 50분 |
+| 추론 시간 (앙상블) | GPU 164개 약 1분, CPU 파일당 약 5초 (483개 약 40분) |
+
+사전학습 가중치·외부 잡음 준비 (학습 재현용, 추론에는 필요 없음. `weights/pretrained/`와 `external/`은 git에 올리지 않음)
+```bash
+# MP-SENet: github.com/yxlu-0102/MP-SENet (커밋 89932cf) 의 best_ckpt/g_best_dns → weights/pretrained/mpsenet_g_best_dns
+# MossFormerGAN: huggingface.co/alibabasglab/MossFormerGAN_SE_16K (커밋 dcb1b20) 의 last_best_checkpoint.pt
+#   → weights/pretrained/mossformergan_se_16k/last_best_checkpoint.pt, 그다음 우리 형식으로 변환:
+python scripts/make_pretrained_ckpt.py mossformergan weights/pretrained/mossformergan_se_16k/last_best_checkpoint.pt weights/mossformergan_zeroshot.pt
+# 한국어 babble (Zeroth-Korean parquet → external/babble_ko_train), 자세한 설명은 스크립트 위쪽 참고
+python -I scripts/external/make_babble_zeroth.py --parquet external/zeroth_raw/train0.parquet --out external/babble_ko_train --num 300 --seconds 20 --seed 1
+```
+- `external/musan_split/train`: MUSAN noise/free-sound 728개를 파일명 정렬 순서로 5개마다 1개는 검증용(holdout), 나머지 583개는 학습용으로 나눔.
+- `external/babble_train`: train clean 음성을 3~8명 겹친 20초 클립 300개(train 화자만 사용).
+
+### 제출 1
 
 | 항목 | 값 |
 | :--- | :--- |
@@ -110,19 +167,41 @@ bash scripts/submission_dry_run.sh                             # input/→output
 | 학습 장비 / 시간 | RTX 4060 8GB / 모델당 약 3시간 15분 |
 | 추론 시간 (앙상블) | GPU 164개 약 34초, CPU 파일당 약 1.5초 (483개 약 12분) |
 
-## 7. 저장소 구조
+## 7. 외부 데이터·공개 코드·사전학습 가중치
+
+외부 데이터는 학습 잡음과 "처음 보는 잡음" 검증셋에만 쓰고, 음성(clean)은 train만 학습에 씁니다. 검증셋 잡음은 학습에 쓰지 않습니다.
+
+| 데이터 | 출처 / 라이선스 | 학습 | 검증 |
+| :--- | :--- | :--- | :--- |
+| MUSAN noise | Snyder et al. (2015), OpenSLR SLR17 (받은 곳: HF `FluidInference/musan`) | free-sound 583개 (5개 중 4개) | free-sound 나머지 145개, sound-bible 46개 |
+| DEMAND | Thiemann et al. (2013) (받은 곳: HF `0x3/DEMAND-acoustic-noise`), CC BY 4.0 | 사용 안 함 | 17개 녹음, 1번 채널 |
+| LibriSpeech dev-clean | Panayotov et al. (2015), OpenSLR SLR12, CC BY 4.0 (HF `openslr/librispeech_asr`) | 사용 안 함 | 3~8명 겹친 babble 30개 |
+| Zeroth-Korean | OpenSLR SLR40, CC BY 4.0 (HF `Bingsu/zeroth-korean`) | train 첫 조각으로 한국어 babble 300개 | test(학습과 다른 화자 10명)로 babble 30개 |
+
+검증셋 만들기(`scripts/external/build_proxy.py`): validation clean 164개에 각 잡음의 임의 3초 구간을 validation과 같은 목표 SNR(0/5/10/15 dB)로 섞음(seed 0).
+이 검증셋 점수는 히든 테스트 순위와 같은 순서로 나왔습니다(1회차 2.29 → 히든 2.00).
+
+| 공개 코드·가중치 | 출처 / 버전 / 라이선스 | 적용 방식 |
+| :--- | :--- | :--- |
+| MP-SENet 코드 | github.com/yxlu-0102/MP-SENet 커밋 `89932cf`, MIT (Lu, Ai, Ling, Interspeech 2023) | `src/models/official_mpsenet/`에 복사(구조 그대로, import만 정리). 래퍼 `src/models/mpsenet_official.py` |
+| MP-SENet 가중치 | 같은 저장소 `best_ckpt/g_best_dns` (DNS Challenge 학습), sha256 `97a77ba6…` | `train.init_from`으로 초기화 후 미세조정 → `weights/mpsenet_official_ft.pt` |
+| MossFormerGAN_SE_16K 코드 | github.com/modelscope/ClearerVoice-Studio 커밋 `6b3774d`, Apache-2.0 | `src/models/mossformergan_se/`에 수정 없이 복사. 래퍼 `src/models/mossformergan.py` (공식 추론과 출력 동일 확인) |
+| MossFormerGAN_SE_16K 가중치 | HF `alibabasglab/MossFormerGAN_SE_16K` 커밋 `dcb1b20`, Apache-2.0, sha256 `04bf00db…` | 변환(`scripts/make_pretrained_ckpt.py`) 후 미세조정 → `weights/mossformergan_ft.pt` |
+
+## 8. 저장소 구조
 
 ```
 configs/            학습 설정 (yaml)
 src/audio.py        WAV 입출력, PESQ-WB(병렬), SNR
 src/data.py         데이터 캐시, 동적 잡음 재합성 Dataset
 src/losses.py       손실 함수 모음
-src/models/         모델 (mask_cnn, crn, mpsenet) + 레지스트리
+src/models/         모델 (mask_cnn, crn, mpsenet, mpsenet_official, mossformergan) + 레지스트리
 src/checkpoint.py   추론용 체크포인트 저장/불러오기
 train.py            학습
 evaluate.py         검증 평가
 infer.py            제출용 추론 (input/ → output/)
-scripts/            환경 설치, 기준 가중치 변환, 제출 리허설, 실험 큐(run_queue.py)·결과표(summarize_runs.py)
+scripts/            환경 설치, 가중치 변환, 제출 리허설, 실험 큐(run_queue.py)·결과표, 검증셋 평가(eval_proxies.py)
+scripts/external/   외부 잡음 받기·검증셋·한국어 babble 만들기
 experiments/        실험 큐 정의 (queue.yaml)
 weights/            제출 가중치
 ```

@@ -1,0 +1,53 @@
+# MossFormerGAN_SE_16K (ClearerVoice, Apache-2.0) 제로샷 가중치 → 외부 잡음 포함 혼합으로 미세조정 (E21)
+seed: 42
+run_root: runs
+
+data:
+  root: .
+  cache_dir: null
+  train_splits: [train]
+
+augment:  # ext08_ko와 같은 잡음 조합 (E17)
+  segment_seconds: 2.0
+  mix_prob: 0.8
+  snr_range: [-5, 20]
+  gain_db_range: [-6, 6]
+  noise_roll: true
+  epoch_multiplier: 1
+  synth_prob: 0.1
+  extra_prob: 0.8
+  noise_dirs: [external/musan_split/train, external/babble_train, external/babble_ko_train]
+
+model:
+  name: mossformergan
+  kwargs: {n_fft: 400, hop: 100, grad_ckpt: true}   # 8GB에서는 체크포인팅 필수 (배치 1: 1.8GB, 0.94초/스텝)
+
+loss:  # MP-SENet 논문 생성기 손실 가중치 (판별기·일관성 제외)
+  mag: 0.9
+  phase: 0.3
+  complex: 0.1
+  time_l1: 0.2
+loss_options:
+  compress: 0.3
+
+train:
+  init_from: weights/mossformergan_zeroshot.pt   # scripts/make_pretrained_ckpt.py로 변환한 HF 가중치
+  epochs: 8
+  batch_size: 1   # 원본 미세조정: 배치 1 (누적 2), lr 1e-4
+  lr: 0.00005
+  betas: [0.8, 0.99]
+  weight_decay: 0.0
+  scheduler: cosine
+  warmup_epochs: 1
+  min_lr: 1.0e-6
+  min_delta: 0.001
+  grad_clip: 10.0
+  amp: bf16
+  ema_decay: 0.999
+  num_workers: 4
+  val_every: 1
+  val_batch_size: 1
+  pesq_workers: 8
+  save_every: 2
+  min_epochs: 8
+  early_stop_patience: null

@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 from scripts.sweep_band import band_weight  # noqa: E402
 from src.audio import pesq_wb_batch, read_wav, snr_db  # noqa: E402
 
-PROXIES = ["demand", "musan_sb", "musan_fs", "babble_ls"]
+PROXIES = ["demand", "musan_sb", "musan_fs", "babble_ls", "babble_ko"]
 
 
 def score(clean, est):

@@ -7,3 +7,5 @@ pyyaml
 tqdm
 matplotlib
 # pesq==0.0.4 는 scripts/setup_env.sh 에서 --no-build-isolation 으로 따로 설치합니다.
+einops==0.8.2                  # MossFormerGAN (ClearerVoice 코드) 의존성
+rotary-embedding-torch==0.9.2  # MossFormerGAN (ClearerVoice 코드) 의존성

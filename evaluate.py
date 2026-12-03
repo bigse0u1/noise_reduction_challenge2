@@ -2,7 +2,8 @@
 
 예시
   python evaluate.py --ckpt runs/xxx/best.pt                 # 가중치로 직접 추론해 평가
-  python evaluate.py --ckpt weights/a.pt weights/b.pt        # 앙상블 평가
+  python evaluate.py --ckpt weights/a.pt weights/b.pt        # 앙상블 평가 (같은 비율)
+  python evaluate.py --ckpt weights/a.pt weights/b.pt --ens-weights 0.7 0.3   # 가중 앙상블
   python evaluate.py --enhanced-dir output                   # 이미 만든 출력 폴더 평가 (제출 리허설)
 
 결과: <--out>/per_file.csv, by_category.csv, by_snr.csv
@@ -20,6 +21,7 @@ from tqdm.auto import tqdm
 from src.audio import pesq_wb_batch, read_wav, snr_db
 from src.checkpoint import load_model
 from src.data import PairedSpeech
+from infer import ensemble_weights
 
 
 def main():
@@ -27,6 +29,7 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--ckpt", nargs="+")
     source.add_argument("--enhanced-dir", type=Path, help="noisy 파일명과 같은 이름의 복원 WAV가 있는 폴더")
+    parser.add_argument("--ens-weights", nargs="+", type=float, help="앙상블 비율 (infer.py와 같음)")
     parser.add_argument("--root", default=".", type=Path)
     parser.add_argument("--split", default="validation")
     parser.add_argument("--out", type=Path, help="결과 폴더 (기본: 가중치 옆 eval_<split>/ 또는 <enhanced-dir>_eval/)")
@@ -40,12 +43,14 @@ def main():
     if args.ckpt:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         models = [load_model(c, device)[0] for c in args.ckpt]
+        ens = ensemble_weights(args.ckpt, args.ens_weights).to(device)
         enhanced = np.empty_like(noisy_all)
+        # 파일 하나씩 처리: 공식 MP-SENet은 배치 안 샘플끼리 섞여 계산되므로 배치 추론하면 점수가 달라집니다 (infer.py와 같음)
         with torch.inference_mode():
-            for start in tqdm(range(0, len(noisy_all), 16), desc="추론"):
-                batch = torch.from_numpy(noisy_all[start:start + 16]).to(device)
-                outs = torch.stack([m.enhance(batch) for m in models]).mean(0)
-                enhanced[start:start + 16] = outs.clamp(-1, 1).cpu().numpy()
+            for i in tqdm(range(len(noisy_all)), desc="추론"):
+                wave = torch.from_numpy(noisy_all[i:i + 1]).to(device)
+                outs = torch.stack([m.enhance(wave)[0] for m in models])
+                enhanced[i] = (outs * ens[:, None]).sum(0).clamp(-1, 1).cpu().numpy()
         out_dir = args.out or Path(args.ckpt[0]).parent / f"eval_{args.split}"
     else:
         enhanced = np.stack([read_wav(args.enhanced_dir / Path(p).name) for p in manifest.noisy_path])

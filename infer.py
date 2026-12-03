@@ -1,9 +1,9 @@
 """제출용 추론: input/ 의 모든 WAV → output/ 에 같은 파일명, 같은 표본 수, 16 kHz 모노로 저장.
 
 예시
-  python infer.py                                         # 제출 모델(weights/best.pt + best_synth015.pt 앙상블), input/ → output/
-  python infer.py --ckpt weights/best.pt weights/best_synth015.pt --input input --output output
-  python infer.py --ckpt weights/a.pt weights/b.pt        # 여러 가중치의 파형 평균 (앙상블)
+  python infer.py                                         # 제출 모델(MP-SENet 0.7 + MossFormerGAN 0.3 앙상블), input/ → output/
+  python infer.py --ckpt weights/mpsenet_official_ft.pt weights/mossformergan_ft.pt --ens-weights 0.7 0.3
+  python infer.py --ckpt weights/a.pt weights/b.pt        # 여러 가중치의 파형 평균 (가중치 생략 시 같은 비율)
 
 추론 중 네트워크 다운로드는 없습니다. 실행이 끝나면 출력 형식을 자동 검사합니다.
 """
@@ -24,8 +24,19 @@ sys.path.insert(0, str(ROOT))
 from src.audio import SAMPLE_RATE, read_wav, write_wav  # noqa: E402
 from src.checkpoint import load_model  # noqa: E402
 
-SUBMISSION_CKPTS = ("best.pt", "best_synth015.pt")  # 제출 모델: 두 MP-SENet의 출력 파형 평균
+# 제출 모델: 출력 파형의 가중 평균 (2회차). 비율은 외부 잡음 검증셋 5종 평균 PESQ로 고름 (docs E21)
+SUBMISSION = (("mpsenet_official_ft.pt", 0.7), ("mossformergan_ft.pt", 0.3))
 MIN_SAMPLES = SAMPLE_RATE // 10  # 0.1초보다 짧은 입력은 0으로 늘려서 처리
+
+
+def ensemble_weights(ckpts: list[str], weights: list[float] | None) -> torch.Tensor:
+    """앙상블 비율 (합 1). weights가 없으면 같은 비율."""
+    if weights is None:
+        return torch.full((len(ckpts),), 1.0 / len(ckpts))
+    if len(weights) != len(ckpts) or min(weights) < 0 or sum(weights) <= 0:
+        raise SystemExit(f"--ens-weights는 --ckpt와 같은 개수({len(ckpts)})의 0 이상 값이어야 합니다: {weights}")
+    w = torch.tensor(weights, dtype=torch.float32)
+    return w / w.sum()
 
 
 def list_wavs(folder: Path) -> list[Path]:
@@ -59,13 +70,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--input", default="input", type=Path)
     parser.add_argument("--output", default="output", type=Path)
-    parser.add_argument("--ckpt", nargs="+", default=[str(ROOT / "weights" / n) for n in SUBMISSION_CKPTS])
+    parser.add_argument("--ckpt", nargs="+", default=None,
+                        help="가중치 경로들 (생략 시 제출 모델 SUBMISSION)")
+    parser.add_argument("--ens-weights", nargs="+", type=float, default=None,
+                        help="앙상블 비율 (--ckpt와 같은 개수, 합이 1이 되도록 자동 정규화). 생략 시 같은 비율")
     parser.add_argument("--device", default="auto", help="auto | cuda | cpu")
     parser.add_argument("--subtype", default="PCM_16",
                         help="저장 형식 (PCM_16 | FLOAT | same: 입력과 같게). 기본 PCM_16")
     parser.add_argument("--clean-output", action="store_true",
                         help="실행 전 output/ 안의 기존 WAV를 지웁니다 (추가 WAV로 인한 채점 보류 방지)")
     args = parser.parse_args()
+    if args.ckpt is None:
+        args.ckpt = [str(ROOT / "weights" / n) for n, _ in SUBMISSION]
+        args.ens_weights = args.ens_weights or [w for _, w in SUBMISSION]
+    ens = ensemble_weights(args.ckpt, args.ens_weights)
 
     device = torch.device(("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device)
     inputs = list_wavs(args.input)
@@ -83,6 +101,7 @@ def main():
         score = meta.get("val_pesq_wb")
         print(f"가중치 {ckpt} | {meta['model']['name']} | val PESQ-WB "
               f"{score:.4f}" if score is not None else f"가중치 {ckpt} | {meta['model']['name']}")
+    print("앙상블 비율", " / ".join(f"{Path(c).name} {w:.2f}" for c, w in zip(args.ckpt, ens.tolist())))
     print(f"장치 {device} | 입력 {len(inputs)}개 | {args.input} → {args.output}")
 
     with torch.inference_mode():
@@ -92,7 +111,8 @@ def main():
                 # STFT 반사 패딩은 입력이 n_fft보다 짧으면 실패하므로, 아주 짧은 파일은 0으로 늘렸다가 자릅니다.
                 padded = np.pad(noisy, (0, max(0, MIN_SAMPLES - len(noisy))))
                 wave = torch.from_numpy(padded).unsqueeze(0).to(device)
-                enhanced = torch.stack([m.enhance(wave)[0] for m in models]).mean(0).cpu().numpy()[: len(noisy)]
+                outs = torch.stack([m.enhance(wave)[0] for m in models])
+                enhanced = (outs * ens.to(outs)[:, None]).sum(0).cpu().numpy()[: len(noisy)]
                 if enhanced.shape != noisy.shape or not np.isfinite(enhanced).all():
                     raise ValueError(f"출력 이상 (shape {enhanced.shape}, 유한값 {np.isfinite(enhanced).all()})")
             except Exception as e:  # 한 파일 때문에 전체가 멈추지 않도록 입력을 그대로 저장
