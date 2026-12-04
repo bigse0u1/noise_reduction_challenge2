@@ -16,7 +16,7 @@
 | :--- | :--- | :--- | ---: | ---: | :--- |
 | 0 (기준) | 예제 MaskCNN | 노트북 기본 설정, epoch 89 | 1.692 | – | `weights/baseline_mask_cnn.pt` |
 | 1 | **MP-SENet 경량판 2개 앙상블** (크기·위상 병렬 디코더, 1.0M × 2) | `configs/mpsenet_4060.yaml` 80 epoch 모델 + 같은 설정에 합성 잡음 15% 모델, 출력 파형 평균 | **2.882** | 2.0018 | `weights/best.pt` + `weights/best_synth015.pt` |
-| **2** | **MP-SENet(공식, DNS 사전학습) 0.7 + MossFormerGAN(사전학습) 0.3 가중 앙상블** — 둘 다 외부 잡음 포함 혼합으로 미세조정, MP-SENet은 Metric 판별기 포함 | `configs/mpsenet_official_ft_gan.yaml` 20 epoch + `configs/mossformergan_ft.yaml` 8 epoch, 출력 파형 가중 평균 | **3.281** | (채점 전) | `weights/mpsenet_official_ft_gan.pt` + `weights/mossformergan_ft.pt` |
+| **2** | **MP-SENet(공식, DNS 사전학습) 0.7 + MossFormerGAN(사전학습) 0.3 가중 앙상블** — 둘 다 외부 잡음 포함 혼합 + Metric 판별기로 미세조정 | `configs/mpsenet_official_ft_gan40.yaml` 40 epoch + `configs/mossformergan_ft_gan.yaml` 8 epoch, 출력 파형 가중 평균 | **3.307** | (채점 전) | `weights/mpsenet_official_ft_gan40.pt` + `weights/mossformergan_ft_gan.pt` |
 
 검증 입력(noisy) 자체의 PESQ-WB는 1.395입니다. 테스트 PESQ-WB는 비공개 테스트셋(483개) 채점 결과입니다.
 
@@ -29,9 +29,11 @@
 | MP-SENet DNS 사전학습 그대로 | 3.176 | 3.027 | 2.020 | 2.634 |
 | MP-SENet 미세조정 (20 epoch, 판별기 없음) | 3.215 | 3.197 | 2.552 | 2.932 |
 | MP-SENet 미세조정 + Metric 판별기 (20 epoch) | 3.244 | 3.246 | 2.621 | 2.985 |
+| **MP-SENet 미세조정 + Metric 판별기 (40 epoch)** | 3.275 | 3.278 | 2.677 | 3.046 |
 | MossFormerGAN 사전학습 그대로 | 3.135 | 3.004 | 2.110 | 2.631 |
 | MossFormerGAN 미세조정 (8 epoch) | 3.160 | 3.115 | 2.401 | 2.847 |
-| **2회차 제출: 앙상블 0.7 : 0.3** | **3.281** | **3.270** | **2.633** | **3.029** |
+| **MossFormerGAN 미세조정 + Metric 판별기 (8 epoch)** | 3.178 | 3.151 | 2.457 | 2.877 |
+| **2회차 제출: 앙상블 0.7 : 0.3 (판별기 모델 둘)** | **3.307** | **3.303** | **2.686** | **3.082** |
 
 ---
 
@@ -43,7 +45,7 @@ bash scripts/setup_env.sh && source .venv/bin/activate
 
 # 2) 테스트 WAV를 input/ 에 넣고 실행
 python infer.py --input input --output output
-# 위와 같음: python infer.py --input input --output output --ckpt weights/mpsenet_official_ft_gan.pt weights/mossformergan_ft.pt --ens-weights 0.7 0.3
+# 위와 같음: python infer.py --input input --output output --ckpt weights/mpsenet_official_ft_gan40.pt weights/mossformergan_ft_gan.pt --ens-weights 0.7 0.3
 ```
 
 - 제출 모델은 두 모델 출력 파형의 **가중 평균(0.7 : 0.3)**입니다. `--ckpt`를 생략하면 이 구성을 기본으로 씁니다(`infer.py`의 `SUBMISSION`).
@@ -80,8 +82,10 @@ validation/{clean,noisy}/*.wav, validation/samples.csv # 164쌍
 
 ```bash
 # 제출 2 (사전학습 가중치·외부 잡음 준비는 6절 참고)
-python train.py --config configs/mpsenet_official_ft_gan.yaml   # → runs/…/epoch020.pt = weights/mpsenet_official_ft_gan.pt
-python train.py --config configs/mossformergan_ft.yaml          # → runs/…/epoch008.pt = weights/mossformergan_ft.pt
+python train.py --config configs/mpsenet_official_ft_gan40.yaml   # → runs/…/epoch040.pt = weights/mpsenet_official_ft_gan40.pt
+python train.py --config configs/mossformergan_ft_gan.yaml        # → runs/…/epoch008.pt = weights/mossformergan_ft_gan.pt
+python train.py --config configs/mpsenet_official_ft_gan.yaml     # (비교) MP-SENet 판별기 20 epoch
+python train.py --config configs/mossformergan_ft.yaml            # (비교) MossFormerGAN 판별기 없음
 python train.py --config configs/mpsenet_official_ft.yaml       # (비교) 판별기 없는 미세조정
 
 python train.py --config configs/mpsenet_4060.yaml --set train.epochs=80                          # 제출 1-a → weights/best.pt
@@ -100,8 +104,8 @@ python train.py --resume runs/<실행폴더>/last.pt
 ### 2회차에 사용한 기법
 - **사전학습 모델 미세조정**: 공식 MP-SENet(2.26M, DNS Challenge 학습)과 MossFormerGAN_SE_16K(3.13M)를 그대로 가져와 train clean 음성으로 미세조정했습니다. 잡음은 80% 확률로 외부 잡음(MUSAN free-sound 학습 분할, train 화자로 만든 babble, Zeroth-Korean 한국어 babble), 나머지는 train 잡음 재합성 또는 합성 유색 잡음입니다. SNR은 −5~20 dB, 2초 구간입니다.
   train 잡음만으로 미세조정하면 Val은 오르지만 처음 보는 잡음 점수는 떨어지는 반면(다른 조 결과와 우리 실험), 외부 잡음을 섞으면 사전학습의 일반화를 지키면서 사람 목소리(babble) 잡음이 크게 좋아졌습니다(+0.3~0.5).
-- 손실: MP-SENet 공식 학습 손실(압축 크기 0.9, 위상 0.3, 압축 복소 0.2, STFT 일관성 0.2, 파형 L1 0.2, metric 0.05). MossFormerGAN은 판별기·일관성 없이 같은 재구성 손실(복소 0.1). 학습률은 처음 학습보다 낮게(1e-4, 5e-5), EMA 사용.
-- **Metric 판별기** (MP-SENet, `train.metric_gan`): 공식 판별기(`src/models/official_mpsenet/discriminator.py`)가 (깨끗한 음성, 복원 음성)의 압축 크기를 보고 PESQ-WB를 예측하도록 학습하고, 생성기는 판별기 점수가 최고점이 되도록 학습합니다 → 평가 지표(PESQ)를 직접 높이는 방향. 공개된 판별기 가중치가 없어 처음부터 학습하며, 첫 epoch는 판별기만 학습합니다. 판별기 없이 같은 설정으로 학습했을 때보다 처음 보는 잡음 5종 평균 +0.049 (3.197 → 3.246).
+- 손실: MP-SENet 공식 학습 손실(압축 크기 0.9, 위상 0.3, 압축 복소 0.2, STFT 일관성 0.2, 파형 L1 0.2, metric 0.05). 두 모델 모두 같은 손실. 학습률은 처음 학습보다 낮게(MP-SENet 1e-4, MossFormerGAN 5e-5), cosine, EMA 사용.
+- **Metric 판별기** (두 모델 모두, `train.metric_gan`): 공식 판별기(`src/models/official_mpsenet/discriminator.py`)가 (깨끗한 음성, 복원 음성)의 압축 크기를 보고 PESQ-WB를 예측하도록 학습하고, 생성기는 판별기 점수가 최고점이 되도록 학습합니다 → 평가 지표(PESQ)를 직접 높이는 방향. 공개된 판별기 가중치가 없어 처음부터 학습하며, 첫 epoch는 판별기만 학습합니다. 판별기 없이 같은 설정으로 학습했을 때보다 처음 보는 잡음 5종 평균 MP-SENet +0.049 (3.197 → 3.246, 20 epoch), MossFormerGAN +0.036 (3.115 → 3.151). MP-SENet은 20 epoch 이후에도 올라서 40 epoch로 늘림(3.278).
 - 메모리(8GB GPU): 어텐션 가중치를 돌려받지 않도록 바꿔 메모리 효율적인 커널을 쓰고, MossFormerGAN은 블록별 gradient checkpointing을 씁니다. 계산 결과는 원본과 같습니다(공식 추론 코드와 출력 비교로 확인).
 - **가중 앙상블**: 두 모델의 출력 파형을 0.7 : 0.3으로 섞습니다. 비율은 검증셋 5종 평균으로 골랐습니다(1.0 / 0.8 / 0.7 / 0.6 / 0.5 / 0.4 / 0 비교).
 
@@ -122,7 +126,7 @@ python train.py --resume runs/<실행폴더>/last.pt
 ```bash
 python evaluate.py --ckpt runs/<실행폴더>/best.pt               # 검증셋 PESQ/SNR + 잡음 종류·SNR별 표
 python evaluate.py --ckpt weights/a.pt weights/b.pt            # 앙상블 (같은 비율)
-python evaluate.py --ckpt weights/mpsenet_official_ft_gan.pt weights/mossformergan_ft.pt --ens-weights 0.7 0.3   # 제출 2
+python evaluate.py --ckpt weights/mpsenet_official_ft_gan40.pt weights/mossformergan_ft_gan.pt --ens-weights 0.7 0.3   # 제출 2
 python scripts/ens_sweep.py <tagA> <tagB>                      # eval_proxies 출력으로 앙상블 비율 비교
 python scripts/eval_proxies.py --ckpt <가중치> --tag <이름>     # 처음 보는 잡음 검증셋 5종 평가 (external/proxy 필요)
 bash scripts/submission_dry_run.sh                             # input/→output/ 제출 리허설 + 채점 (기본: 제출 가중치)
@@ -135,12 +139,12 @@ bash scripts/submission_dry_run.sh                             # input/→output
 | 항목 | 값 |
 | :--- | :--- |
 | seed | 42 |
-| config | `configs/mpsenet_official_ft_gan.yaml`, `configs/mossformergan_ft.yaml` |
-| 학습 epoch / 선택 epoch | MP-SENet 20 / 20, MossFormerGAN 8 / 8 (마지막 epoch를 쓰는 고정 규칙. 검증셋 5종 평균도 마지막 epoch가 최고) |
-| 단독 Val PESQ-WB | MP-SENet 3.244, MossFormerGAN 3.160 |
-| **앙상블 Val PESQ-WB** | **3.2806** (SNR 9.63 → 19.65 dB, `scripts/submission_dry_run.sh`로 확인) |
-| 처음 보는 잡음 검증셋 5종 평균 | 3.270 (1회차 2.292) |
-| 학습 장비 / 시간 | RTX 4060 8GB / MP-SENet 약 1시간 30분, MossFormerGAN 약 2시간 50분 |
+| config | `configs/mpsenet_official_ft_gan40.yaml`, `configs/mossformergan_ft_gan.yaml` |
+| 학습 epoch / 선택 epoch | MP-SENet 40 / 40, MossFormerGAN 8 / 8 (마지막 epoch를 쓰는 고정 규칙. 검증셋 5종 평균도 마지막 epoch가 최고) |
+| 단독 Val PESQ-WB | MP-SENet 3.275, MossFormerGAN 3.178 |
+| **앙상블 Val PESQ-WB** | **3.3074** (SNR 9.63 → 19.65 dB, `scripts/submission_dry_run.sh`로 확인) |
+| 처음 보는 잡음 검증셋 5종 평균 | 3.303 (1회차 2.292) |
+| 학습 장비 / 시간 | RTX 4060 8GB / MP-SENet 약 2시간 55분, MossFormerGAN 약 3시간 15분 |
 | 추론 시간 (앙상블) | GPU 164개 약 1분, CPU 파일당 약 5초 (483개 약 40분) |
 
 사전학습 가중치·외부 잡음 준비 (학습 재현용, 추론에는 필요 없음. `weights/pretrained/`와 `external/`은 git에 올리지 않음)
@@ -184,9 +188,9 @@ python -I scripts/external/make_babble_zeroth.py --parquet external/zeroth_raw/t
 | 공개 코드·가중치 | 출처 / 버전 / 라이선스 | 적용 방식 |
 | :--- | :--- | :--- |
 | MP-SENet 코드 | github.com/yxlu-0102/MP-SENet 커밋 `89932cf`, MIT (Lu, Ai, Ling, Interspeech 2023) | `src/models/official_mpsenet/`에 복사(구조 그대로, import만 정리, 판별기 포함). 래퍼 `src/models/mpsenet_official.py`. 학습 손실 가중치도 공식 `train.py`를 따름 |
-| MP-SENet 가중치 | 같은 저장소 `best_ckpt/g_best_dns` (DNS Challenge 학습), sha256 `97a77ba6…` | `train.init_from`으로 초기화 후 미세조정 → `weights/mpsenet_official_ft_gan.pt` |
+| MP-SENet 가중치 | 같은 저장소 `best_ckpt/g_best_dns` (DNS Challenge 학습), sha256 `97a77ba6…` | `train.init_from`으로 초기화 후 미세조정 → `weights/mpsenet_official_ft_gan40.pt` |
 | MossFormerGAN_SE_16K 코드 | github.com/modelscope/ClearerVoice-Studio 커밋 `6b3774d`, Apache-2.0 | `src/models/mossformergan_se/`에 수정 없이 복사. 래퍼 `src/models/mossformergan.py` (공식 추론과 출력 동일 확인) |
-| MossFormerGAN_SE_16K 가중치 | HF `alibabasglab/MossFormerGAN_SE_16K` 커밋 `dcb1b20`, Apache-2.0, sha256 `04bf00db…` | 변환(`scripts/make_pretrained_ckpt.py`) 후 미세조정 → `weights/mossformergan_ft.pt` |
+| MossFormerGAN_SE_16K 가중치 | HF `alibabasglab/MossFormerGAN_SE_16K` 커밋 `dcb1b20`, Apache-2.0, sha256 `04bf00db…` | 변환(`scripts/make_pretrained_ckpt.py`) 후 미세조정 → `weights/mossformergan_ft_gan.pt` |
 
 ## 8. 저장소 구조
 

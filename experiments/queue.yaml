@@ -139,3 +139,14 @@
 - name: official_ft_gan
   config: configs/mpsenet_official_ft_gan.yaml
   note: E19 + MetricGAN 판별기(weight 0.05, 2 epoch부터) + consistency 0.2, complex 0.2 (공식 손실 가중치)
+# ── 2026-12-05: 판별기 학습 확장 ──
+- name: official_ft_gan40
+  config: configs/mpsenet_official_ft_gan40.yaml
+  note: E22를 40 epoch로 (E23). 4 epoch마다 가중치 저장
+- name: mfgan_ft_gan
+  config: configs/mossformergan_ft_gan.yaml
+  note: MossFormerGAN 제로샷 → 외부 잡음 미세조정 + Metric 판별기·일관성 (E24)
+- name: official_ft_gan40_s7
+  config: configs/mpsenet_official_ft_gan40.yaml
+  set: [seed=7]
+  note: E23과 seed만 다름 (E25) → MP-SENet 2개 + MossFormerGAN 3개 앙상블용

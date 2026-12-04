@@ -2,7 +2,7 @@
 
 예시
   python infer.py                                         # 제출 모델(MP-SENet 0.7 + MossFormerGAN 0.3 앙상블), input/ → output/
-  python infer.py --ckpt weights/mpsenet_official_ft_gan.pt weights/mossformergan_ft.pt --ens-weights 0.7 0.3
+  python infer.py --ckpt weights/mpsenet_official_ft_gan40.pt weights/mossformergan_ft_gan.pt --ens-weights 0.7 0.3
   python infer.py --ckpt weights/a.pt weights/b.pt        # 여러 가중치의 파형 평균 (가중치 생략 시 같은 비율)
 
 추론 중 네트워크 다운로드는 없습니다. 실행이 끝나면 출력 형식을 자동 검사합니다.
@@ -24,8 +24,8 @@ sys.path.insert(0, str(ROOT))
 from src.audio import SAMPLE_RATE, read_wav, write_wav  # noqa: E402
 from src.checkpoint import load_model  # noqa: E402
 
-# 제출 모델: 출력 파형의 가중 평균 (2회차). 비율은 외부 잡음 검증셋 5종 평균 PESQ로 고름 (docs E21, E22)
-SUBMISSION = (("mpsenet_official_ft_gan.pt", 0.7), ("mossformergan_ft.pt", 0.3))
+# 제출 모델: 출력 파형의 가중 평균 (2회차). 비율은 외부 잡음 검증셋 5종 평균 PESQ로 고름 (docs E21–E24)
+SUBMISSION = (("mpsenet_official_ft_gan40.pt", 0.7), ("mossformergan_ft_gan.pt", 0.3))
 MIN_SAMPLES = SAMPLE_RATE // 10  # 0.1초보다 짧은 입력은 0으로 늘려서 처리
 
 

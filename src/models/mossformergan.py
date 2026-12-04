@@ -25,9 +25,13 @@ class MossFormerGANSE(STFTModel):
         self.window = torch.hamming_window(n_fft, periodic=True)  # 기본 Hann 대신 원본과 같은 Hamming (stft/istft 공통)
         self.net = MossFormerGAN_SE_16K(SimpleNamespace(fft_len=n_fft, mode="inference")).model
 
+    def _norm(self, noisy: torch.Tensor) -> torch.Tensor:
+        """에너지 정규화 계수 [B] (원본 decode와 같음). 학습 판별기(train.MetricGAN) 입력에도 씁니다."""
+        return torch.sqrt(noisy.shape[-1] / noisy.float().pow(2).sum(-1).clamp_min(1e-8))
+
     def forward(self, noisy: torch.Tensor) -> torch.Tensor:
         """학습용: [B, T] → 복원 복소 스펙트럼 [B, F, frames]. enhance와 같은 계산(길이가 hop 배수일 때)."""
-        nf = torch.sqrt(noisy.shape[-1] / noisy.float().pow(2).sum(-1).clamp_min(1e-8))[:, None]
+        nf = self._norm(noisy)[:, None]
         spec = self.stft(noisy * nf)
         with torch.autocast(device_type=spec.device.type, enabled=False):
             mag, pha = spec.abs().clamp_min(1e-8) ** 0.3, spec.angle()
