@@ -1,0 +1,60 @@
+seed: 42
+run_root: runs
+data:
+  root: C:/Users/user/Downloads/deep_learning_noise_reduction_challenge/deep_learning_noise_reduction_challenge
+  cache_dir: null
+  train_splits:
+  - train
+augment:
+  segment_seconds: 2.0
+  mix_prob: 0.6
+  snr_range:
+  - -5
+  - 20
+  gain_db_range:
+  - -6
+  - 6
+  noise_roll: true
+  epoch_multiplier: 1
+model:
+  name: mpsenet
+  kwargs:
+    n_fft: 400
+    hop: 100
+    channels: 48
+    num_blocks: 4
+    heads: 4
+    ff_mult: 2
+    conv_kernel: 31
+    dense_depth: 4
+    compress: 0.3
+    beta: 2.0
+    grad_ckpt: false
+loss:
+  mag: 0.9
+  phase: 0.3
+  complex: 0.1
+  time_l1: 0.2
+loss_options:
+  compress: 0.3
+train:
+  epochs: 100
+  batch_size: 4
+  lr: 0.0005
+  betas:
+  - 0.8
+  - 0.99
+  weight_decay: 0.0001
+  scheduler: cosine
+  warmup_epochs: 2
+  min_lr: 1.0e-05
+  min_delta: 0.001
+  grad_clip: 5.0
+  amp: bf16
+  ema_decay: 0.999
+  num_workers: 4
+  val_every: 1
+  val_batch_size: 8
+  pesq_workers: 8
+  min_epochs: 30
+  early_stop_patience: 20
