@@ -16,7 +16,8 @@
 | :--- | :--- | :--- | ---: | ---: | :--- |
 | 0 (기준) | 예제 MaskCNN | 노트북 기본 설정, epoch 89 | 1.692 | – | `weights/baseline_mask_cnn.pt` |
 | 1 | **MP-SENet 경량판 2개 앙상블** (크기·위상 병렬 디코더, 1.0M × 2) | `configs/mpsenet_4060.yaml` 80 epoch 모델 + 같은 설정에 합성 잡음 15% 모델, 출력 파형 평균 | **2.882** | 2.0018 | `weights/best.pt` + `weights/best_synth015.pt` |
-| **2** | **MP-SENet(공식, DNS 사전학습) 0.7 + MossFormerGAN(사전학습) 0.3 가중 앙상블** — 둘 다 외부 잡음 포함 혼합 + Metric 판별기로 미세조정 | `configs/mpsenet_official_ft_gan40.yaml` 40 epoch + `configs/mossformergan_ft_gan.yaml` 8 epoch, 출력 파형 가중 평균 | **3.307** | (채점 전) | `weights/mpsenet_official_ft_gan40.pt` + `weights/mossformergan_ft_gan.pt` |
+| **2** | **MP-SENet(공식, DNS 사전학습) 0.7 + MossFormerGAN(사전학습) 0.3 가중 앙상블** — 둘 다 외부 잡음 포함 혼합 + Metric 판별기로 미세조정 | `configs/mpsenet_official_ft_gan40.yaml` 40 epoch + `configs/mossformergan_ft_gan.yaml` 8 epoch, 출력 파형 가중 평균 | **3.307** | 2.8971 | `weights/mpsenet_official_ft_gan40.pt` + `weights/mossformergan_ft_gan.pt` |
+| 3 (준비 중) | 2회차 모델 + **출력 대역 가중 후처리** (400–800 Hz 밖 최대 20 dB 감쇠, 학습 없는 FFT 필터) | 2회차와 같은 가중치, `src/postfilter.py` | **3.672** | – | 2회차와 같음 |
 
 검증 입력(noisy) 자체의 PESQ-WB는 1.395입니다. 테스트 PESQ-WB는 비공개 테스트셋(483개) 채점 결과입니다.
 
@@ -49,6 +50,7 @@ python infer.py --input input --output output
 ```
 
 - 제출 모델은 두 모델 출력 파형의 **가중 평균(0.7 : 0.3)**입니다. `--ckpt`를 생략하면 이 구성을 기본으로 씁니다(`infer.py`의 `SUBMISSION`).
+- 앙상블 출력에 **대역 가중 후처리**(`src/postfilter.py`)를 기본으로 적용합니다. 400–800 Hz는 그대로 두고, 바깥은 대역에서 멀어질수록(옥타브 거리) 최대 20 dB까지 줄이는 영위상 FFT 필터입니다. `--no-band`로 끌 수 있습니다.
 - 파일은 **하나씩** 처리합니다. 공식 MP-SENet 코드는 배치 안의 샘플끼리 섞여 계산되는 구조라서, 여러 파일을 한 배치로 넣으면 결과가 달라집니다.
 
 - `input/`의 모든 `.wav`를 처리해 `output/`에 **같은 파일명, 같은 표본 수, 16 kHz 모노, PCM 16-bit**로 저장합니다.
@@ -108,6 +110,11 @@ python train.py --resume runs/<실행폴더>/last.pt
 - **Metric 판별기** (두 모델 모두, `train.metric_gan`): 공식 판별기(`src/models/official_mpsenet/discriminator.py`)가 (깨끗한 음성, 복원 음성)의 압축 크기를 보고 PESQ-WB를 예측하도록 학습하고, 생성기는 판별기 점수가 최고점이 되도록 학습합니다 → 평가 지표(PESQ)를 직접 높이는 방향. 공개된 판별기 가중치가 없어 처음부터 학습하며, 첫 epoch는 판별기만 학습합니다. 판별기 없이 같은 설정으로 학습했을 때보다 처음 보는 잡음 5종 평균 MP-SENet +0.049 (3.197 → 3.246, 20 epoch), MossFormerGAN +0.036 (3.115 → 3.151). MP-SENet은 20 epoch 이후에도 올라서 40 epoch로 늘림(3.278).
 - 메모리(8GB GPU): 어텐션 가중치를 돌려받지 않도록 바꿔 메모리 효율적인 커널을 쓰고, MossFormerGAN은 블록별 gradient checkpointing을 씁니다. 계산 결과는 원본과 같습니다(공식 추론 코드와 출력 비교로 확인).
 - **가중 앙상블**: 두 모델의 출력 파형을 0.7 : 0.3으로 섞습니다. 비율은 검증셋 5종 평균으로 골랐습니다(1.0 / 0.8 / 0.7 / 0.6 / 0.5 / 0.4 / 0 비교).
+
+### 3회차 준비: 출력 대역 가중 후처리
+- 모델 출력에 고정 필터를 곱하는 전통 신호 처리 후처리입니다(학습 없음). 1회차부터 실험해 온 방법이고, 2회차 모델 출력에 맞춰 대역·감쇠량·기울기를 다시 골랐습니다.
+- 설정 선택: Val과 학습에 쓰지 않은 잡음(DEMAND, MUSAN sound-bible)에서 대역 6종 × 감쇠 4~7단계 × 기울기 2~3종을 비교. 감쇠 22–24 dB에서 최고였고 26 dB부터 급격히 떨어져(30 dB에서 −0.19), 여유를 두고 20 dB를 선택.
+- 결과(Val PESQ-WB): 3.307 → **3.672**, DEMAND 3.542 → 3.878. 단 소리가 먹먹해지고 SNR은 19.65 → 3.19 dB로 떨어집니다(PESQ-WB만 순위 기준이라 PESQ를 우선).
 
 ### 1회차에 사용한 기법
 

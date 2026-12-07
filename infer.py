@@ -5,6 +5,8 @@
   python infer.py --ckpt weights/mpsenet_official_ft_gan40.pt weights/mossformergan_ft_gan.pt --ens-weights 0.7 0.3
   python infer.py --ckpt weights/a.pt weights/b.pt        # 여러 가중치의 파형 평균 (가중치 생략 시 같은 비율)
 
+기본으로 출력 대역 가중 후처리(src/postfilter.py, 400–800 Hz 밖 최대 20 dB 감쇠)를 적용합니다. 끄려면 --no-band.
+
 추론 중 네트워크 다운로드는 없습니다. 실행이 끝나면 출력 형식을 자동 검사합니다.
 """
 from __future__ import annotations
@@ -23,6 +25,7 @@ sys.path.insert(0, str(ROOT))
 
 from src.audio import SAMPLE_RATE, read_wav, write_wav  # noqa: E402
 from src.checkpoint import load_model  # noqa: E402
+from src.postfilter import DEFAULT_BAND, band_weight  # noqa: E402
 
 # 제출 모델: 출력 파형의 가중 평균 (2회차). 비율은 외부 잡음 검증셋 5종 평균 PESQ로 고름 (docs E21–E24)
 SUBMISSION = (("mpsenet_official_ft_gan40.pt", 0.7), ("mossformergan_ft_gan.pt", 0.3))
@@ -74,6 +77,9 @@ def main():
                         help="가중치 경로들 (생략 시 제출 모델 SUBMISSION)")
     parser.add_argument("--ens-weights", nargs="+", type=float, default=None,
                         help="앙상블 비율 (--ckpt와 같은 개수, 합이 1이 되도록 자동 정규화). 생략 시 같은 비율")
+    parser.add_argument("--band", nargs=3, type=float, default=list(DEFAULT_BAND), metavar=("LOW", "HIGH", "ATTEN_DB"),
+                        help="출력 대역 가중 후처리 (기본 400 800 20)")
+    parser.add_argument("--no-band", action="store_true", help="대역 가중 후처리를 끕니다 (모델 출력 그대로)")
     parser.add_argument("--device", default="auto", help="auto | cuda | cpu")
     parser.add_argument("--subtype", default="PCM_16",
                         help="저장 형식 (PCM_16 | FLOAT | same: 입력과 같게). 기본 PCM_16")
@@ -102,6 +108,7 @@ def main():
         print(f"가중치 {ckpt} | {meta['model']['name']} | val PESQ-WB "
               f"{score:.4f}" if score is not None else f"가중치 {ckpt} | {meta['model']['name']}")
     print("앙상블 비율", " / ".join(f"{Path(c).name} {w:.2f}" for c, w in zip(args.ckpt, ens.tolist())))
+    print("후처리", "없음" if args.no_band else "대역 가중 {:.0f}–{:.0f} Hz, {:.0f} dB".format(*args.band))
     print(f"장치 {device} | 입력 {len(inputs)}개 | {args.input} → {args.output}")
 
     with torch.inference_mode():
@@ -113,6 +120,8 @@ def main():
                 wave = torch.from_numpy(padded).unsqueeze(0).to(device)
                 outs = torch.stack([m.enhance(wave)[0] for m in models])
                 enhanced = (outs * ens.to(outs)[:, None]).sum(0).cpu().numpy()[: len(noisy)]
+                if not args.no_band:
+                    enhanced = band_weight(enhanced, *args.band)
                 if enhanced.shape != noisy.shape or not np.isfinite(enhanced).all():
                     raise ValueError(f"출력 이상 (shape {enhanced.shape}, 유한값 {np.isfinite(enhanced).all()})")
             except Exception as e:  # 한 파일 때문에 전체가 멈추지 않도록 입력을 그대로 저장

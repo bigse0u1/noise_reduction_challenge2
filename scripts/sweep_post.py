@@ -20,7 +20,7 @@ import torch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from scripts.eval_proxies import PROXIES, score  # noqa: E402
-from scripts.sweep_band import band_weight  # noqa: E402
+from src.postfilter import band_weight  # noqa: E402
 from src.audio import read_wav  # noqa: E402
 
 N_FFT, HOP = 512, 128

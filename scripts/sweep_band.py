@@ -15,18 +15,8 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from src.audio import SAMPLE_RATE, pesq_wb_batch, read_wav, snr_db  # noqa: E402
-
-
-def band_weight(y: np.ndarray, low: float, high: float, atten_db: float, slope: float = 2.0,
-                sr: int = SAMPLE_RATE) -> np.ndarray:
-    pad = min(2048, y.size - 1)
-    padded = np.pad(y, pad, mode="reflect") if pad > 0 else y
-    n = int(2 ** np.ceil(np.log2(padded.size)))
-    log_f = np.log2(np.maximum(np.fft.rfftfreq(n, 1 / sr), 1.0))
-    octaves = np.maximum(np.log2(low) - log_f, 0.0) + np.maximum(log_f - np.log2(high), 0.0)
-    gain = 10 ** (-atten_db * (1 - np.exp(-slope * octaves)) / 20)
-    return np.fft.irfft(np.fft.rfft(padded, n) * gain, n)[pad:pad + y.size].astype(np.float32)
+from src.audio import pesq_wb_batch, read_wav, snr_db  # noqa: E402
+from src.postfilter import band_weight  # noqa: E402,F401  (다른 스크립트가 여기서 가져다 씀)
 
 
 def main():
