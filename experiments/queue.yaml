@@ -150,3 +150,20 @@
   config: configs/mpsenet_official_ft_gan40.yaml
   set: [seed=7]
   note: E23과 seed만 다름 (E25) → MP-SENet 2개 + MossFormerGAN 3개 앙상블용
+# ── 2026-12-07: Val(본 잡음) 올리기 — 제출 2 MP-SENet에서 이어서, train 잡음 비중 높임 (E26) ──
+- name: mpsenet_cont_x03
+  config: configs/mpsenet_ft_gan_cont_x03.yaml
+  note: 외부 잡음 30% (train 잡음 재합성 비중 ↑), lr 5e-5, 16 epoch
+- name: mpsenet_cont_x05
+  config: configs/mpsenet_ft_gan_cont_x03.yaml
+  set: [augment.extra_prob=0.5]
+  note: 외부 잡음 50%
+# ── 2026-12-08: 후처리를 고려한 미세조정 — 판별기·PESQ를 대역 가중 후처리 후 출력 기준으로 (E29) ──
+- name: mpsenet_postaware
+  config: configs/mpsenet_ft_gan_postaware.yaml
+  set: [train.metric_gan.weight=0.05]
+  note: 제출 2 MP-SENet에서 이어서, metric_gan.post_band 400–800 Hz 20 dB, metric 0.05, 16 epoch
+- name: mpsenet_postaware_w02
+  config: configs/mpsenet_ft_gan_postaware.yaml
+  set: [train.metric_gan.weight=0.2]   # config 기본값과 같음 (제출 3)
+  note: 위와 같고 metric 손실 0.2 (후처리 후 PESQ 쪽으로 더 강하게)

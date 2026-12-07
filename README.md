@@ -17,7 +17,7 @@
 | 0 (기준) | 예제 MaskCNN | 노트북 기본 설정, epoch 89 | 1.692 | – | `weights/baseline_mask_cnn.pt` |
 | 1 | **MP-SENet 경량판 2개 앙상블** (크기·위상 병렬 디코더, 1.0M × 2) | `configs/mpsenet_4060.yaml` 80 epoch 모델 + 같은 설정에 합성 잡음 15% 모델, 출력 파형 평균 | **2.882** | 2.0018 | `weights/best.pt` + `weights/best_synth015.pt` |
 | **2** | **MP-SENet(공식, DNS 사전학습) 0.7 + MossFormerGAN(사전학습) 0.3 가중 앙상블** — 둘 다 외부 잡음 포함 혼합 + Metric 판별기로 미세조정 | `configs/mpsenet_official_ft_gan40.yaml` 40 epoch + `configs/mossformergan_ft_gan.yaml` 8 epoch, 출력 파형 가중 평균 | **3.307** | 2.8971 | `weights/mpsenet_official_ft_gan40.pt` + `weights/mossformergan_ft_gan.pt` |
-| 3 (준비 중) | 2회차 모델 + **출력 대역 가중 후처리** (400–800 Hz 밖 최대 23 dB 감쇠, 학습 없는 FFT 필터) + **입력 변형 평균** (시작 위치 4종 × 부호 2종) | 2회차와 같은 가중치, `src/postfilter.py` | **3.704** | – | 2회차와 같음 |
+| 3 (준비 중) | 2회차 앙상블 + **출력 대역 가중 후처리** (400–800 Hz 밖 최대 23 dB 감쇠, 학습 없는 FFT 필터) + **입력 변형 평균** (시작 위치 4종 × 부호 2종). MP-SENet은 **후처리를 고려한 미세조정**으로 교체 | `configs/mpsenet_ft_gan_postaware.yaml` (2회차 MP-SENet에서 16 epoch 이어서) + 2회차 MossFormerGAN, `src/postfilter.py` | **3.712** | – | `weights/mpsenet_postaware.pt` + `weights/mossformergan_ft_gan.pt` |
 
 검증 입력(noisy) 자체의 PESQ-WB는 1.395입니다. 테스트 PESQ-WB는 비공개 테스트셋(483개) 채점 결과입니다.
 
@@ -46,12 +46,12 @@ bash scripts/setup_env.sh && source .venv/bin/activate
 
 # 2) 테스트 WAV를 input/ 에 넣고 실행
 python infer.py --input input --output output
-# 위와 같음: python infer.py --input input --output output --ckpt weights/mpsenet_official_ft_gan40.pt weights/mossformergan_ft_gan.pt --ens-weights 0.7 0.3
+# 위와 같음: python infer.py --input input --output output --ckpt weights/mpsenet_postaware.pt weights/mossformergan_ft_gan.pt --ens-weights 0.7 0.3
 ```
 
 - 제출 모델은 두 모델 출력 파형의 **가중 평균(0.7 : 0.3)**입니다. `--ckpt`를 생략하면 이 구성을 기본으로 씁니다(`infer.py`의 `SUBMISSION`).
 - 앙상블 출력에 **대역 가중 후처리**(`src/postfilter.py`)를 기본으로 적용합니다. 400–800 Hz는 그대로 두고, 바깥은 대역에서 멀어질수록(옥타브 거리) 최대 23 dB까지 줄이는 영위상 FFT 필터입니다. `--no-band`로 끌 수 있습니다.
-- 추론 시 **입력 변형 평균**을 기본으로 적용합니다. 입력 앞에 0을 0·25·50·75 샘플 붙이고 부호도 뒤집은 8가지 입력을 각각 복원해 되돌린 뒤 평균합니다. 8배 느려지며(Val 164개 약 12분, RTX 4060 Ti) `--no-tta`로 끌 수 있습니다.
+- 추론 시 **입력 변형 평균**을 기본으로 적용합니다. 입력 앞에 0을 0·25·50·75 샘플 붙이고 부호도 뒤집은 8가지 입력을 각각 복원해 되돌린 뒤 평균합니다. 8배 느려지며(Val 164개 약 12분, RTX 4060 8GB) `--no-tta`로 끌 수 있습니다.
 - 파일은 **하나씩** 처리합니다. 공식 MP-SENet 코드는 배치 안의 샘플끼리 섞여 계산되는 구조라서, 여러 파일을 한 배치로 넣으면 결과가 달라집니다.
 
 - `input/`의 모든 `.wav`를 처리해 `output/`에 **같은 파일명, 같은 표본 수, 16 kHz 모노, PCM 16-bit**로 저장합니다.
@@ -84,6 +84,8 @@ validation/{clean,noisy}/*.wav, validation/samples.csv # 164쌍
 ## 4. 학습
 
 ```bash
+# 제출 3: 제출 2 MP-SENet(weights/mpsenet_official_ft_gan40.pt)에서 이어서 학습
+python train.py --config configs/mpsenet_ft_gan_postaware.yaml    # → runs/…/epoch016.pt = weights/mpsenet_postaware.pt
 # 제출 2 (사전학습 가중치·외부 잡음 준비는 6절 참고)
 python train.py --config configs/mpsenet_official_ft_gan40.yaml   # → runs/…/epoch040.pt = weights/mpsenet_official_ft_gan40.pt
 python train.py --config configs/mossformergan_ft_gan.yaml        # → runs/…/epoch008.pt = weights/mossformergan_ft_gan.pt
@@ -120,6 +122,11 @@ python train.py --resume runs/<실행폴더>/last.pt
 ### 3회차 준비: 테스트 시 입력 변형 평균
 - STFT 프레임 위치(홉 100 샘플)와 파형 부호에 따라 모델 출력이 조금씩 달라지는 점을 이용해, 입력 앞에 0을 0·25·50·75 샘플 붙이고 부호도 뒤집은 8가지 입력의 복원 결과를 원래 위치·부호로 되돌려 평균합니다(학습 없음).
 - 결과(20 dB 후처리 포함 PESQ-WB): Val 3.672 → **3.684**, DEMAND 3.878 → 3.881, MUSAN sound-bible 3.943 → 3.954.
+
+### 3회차 준비: 후처리를 고려한 미세조정 (`train.metric_gan.post_band`)
+- 추론 때 항상 대역 가중 후처리를 하므로, Metric 판별기가 **후처리를 거친 출력**의 PESQ-WB를 예측하도록 학습하고 생성기도 그 점수를 높이도록 학습합니다. 후처리 필터는 미분 가능한 torch 버전(`band_weight_torch`, numpy 버전과 오차 2e-7)을 씁니다. 복원 손실(크기·위상·복소·일관성·파형)은 후처리 전 출력에 그대로 걸어 모델이 망가지지 않게 했습니다.
+- 2회차 MP-SENet에서 16 epoch 이어서 학습(lr 5e-5, 외부 잡음 80%, metric 손실 0.2, 학습 때 후처리 20 dB). metric 0.05도 비교했지만 0.2가 더 좋았습니다.
+- 결과(23 dB 후처리 포함): MP-SENet 단독 Val 3.672 → 3.675, DEMAND 3.880 → 3.894. 후처리 전 점수는 오히려 내려가고(3.275 → 3.245) 후처리 후 점수가 올라, 의도대로 후처리와 잘 맞는 출력을 학습했습니다. 앙상블 + 입력 변형 평균까지 넣은 최종 구성: **Val 3.705 → 3.712, DEMAND 3.899 → 3.914**. 검증셋 6종(Val + 5종) 모두에서 올랐습니다.
 - 효과가 없어 쓰지 않은 시도: 외부 잡음 비율을 낮춘 이어학습(Val 3.650 → 3.635), 저장된 epoch 가중치 평균(변화 ±0.003), 파일별 감쇠량 조절(추정 SNR로 23/26 dB 선택 → 고정 23 dB보다 낮음).
 
 ### 1회차에 사용한 기법
@@ -146,6 +153,18 @@ bash scripts/submission_dry_run.sh                             # input/→output
 ```
 
 ## 6. 재현 정보 (제출마다 갱신)
+
+### 제출 3 (준비 중)
+
+| 항목 | 값 |
+| :--- | :--- |
+| seed | 42 |
+| config | `configs/mpsenet_ft_gan_postaware.yaml` (시작 가중치 `weights/mpsenet_official_ft_gan40.pt` = 제출 2), MossFormerGAN은 제출 2와 같음 |
+| 학습 epoch / 선택 epoch | MP-SENet 16 / 16 (마지막 epoch 고정 규칙, 4 epoch마다 저장한 것 중 후처리 후 Val·DEMAND도 최고) |
+| 단독 Val PESQ-WB (후처리 전 / 23 dB 후처리 후) | MP-SENet 3.245 / 3.675, MossFormerGAN 3.178 / – |
+| **최종 Val PESQ-WB** | **3.7115** (앙상블 0.7 : 0.3 + 입력 변형 평균 + 23 dB 후처리, SNR 9.63 → 2.85 dB) |
+| 학습 장비 / 시간 | RTX 4060 8GB / 이어서 학습 약 1시간 16분 |
+| 추론 시간 | GPU 164개 약 12분 (입력 변형 평균 8배), 483개 약 35분 |
 
 ### 제출 2
 
@@ -201,7 +220,7 @@ python -I scripts/external/make_babble_zeroth.py --parquet external/zeroth_raw/t
 | 공개 코드·가중치 | 출처 / 버전 / 라이선스 | 적용 방식 |
 | :--- | :--- | :--- |
 | MP-SENet 코드 | github.com/yxlu-0102/MP-SENet 커밋 `89932cf`, MIT (Lu, Ai, Ling, Interspeech 2023) | `src/models/official_mpsenet/`에 복사(구조 그대로, import만 정리, 판별기 포함). 래퍼 `src/models/mpsenet_official.py`. 학습 손실 가중치도 공식 `train.py`를 따름 |
-| MP-SENet 가중치 | 같은 저장소 `best_ckpt/g_best_dns` (DNS Challenge 학습), sha256 `97a77ba6…` | `train.init_from`으로 초기화 후 미세조정 → `weights/mpsenet_official_ft_gan40.pt` |
+| MP-SENet 가중치 | 같은 저장소 `best_ckpt/g_best_dns` (DNS Challenge 학습), sha256 `97a77ba6…` | `train.init_from`으로 초기화 후 미세조정 → `weights/mpsenet_official_ft_gan40.pt` (제출 2) → 이어서 학습 → `weights/mpsenet_postaware.pt` (제출 3) |
 | MossFormerGAN_SE_16K 코드 | github.com/modelscope/ClearerVoice-Studio 커밋 `6b3774d`, Apache-2.0 | `src/models/mossformergan_se/`에 수정 없이 복사. 래퍼 `src/models/mossformergan.py` (공식 추론과 출력 동일 확인) |
 | MossFormerGAN_SE_16K 가중치 | HF `alibabasglab/MossFormerGAN_SE_16K` 커밋 `dcb1b20`, Apache-2.0, sha256 `04bf00db…` | 변환(`scripts/make_pretrained_ckpt.py`) 후 미세조정 → `weights/mossformergan_ft_gan.pt` |
 

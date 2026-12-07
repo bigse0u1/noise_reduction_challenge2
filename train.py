@@ -37,6 +37,7 @@ from src.audio import pesq_wb_batch
 from src.checkpoint import save_inference_checkpoint
 from src.data import EvalDataset, PairedSpeech, TrainDataset, concat_splits
 from src.losses import EnhancementLoss
+from src.postfilter import band_weight_torch
 from src.models import build_model
 from src.models.official_mpsenet.discriminator import MetricDiscriminator
 
@@ -107,6 +108,9 @@ class MetricGAN:
         self.disc = MetricDiscriminator().to(device)
         self.optim = torch.optim.AdamW(self.disc.parameters(), lr=float(cfg.get("lr", lr)), betas=tuple(betas))
         self.model = model
+        # post_band: [low, high, atten_db] → 판별기·PESQ·생성기 metric 손실을 '대역 가중 후처리를 거친 출력' 기준으로
+        # (추론 때 항상 후처리를 하므로, 후처리 뒤 PESQ가 높아지는 출력을 내도록 학습). 복원 손실은 원래 출력 그대로.
+        self.post_band = cfg.get("post_band")
 
     def _mag(self, wave, nf):
         with torch.autocast(device_type=wave.device.type, enabled=False):
@@ -117,6 +121,8 @@ class MetricGAN:
         """판별기 1스텝 학습 후, 생성기에 더할 metric 손실(또는 None)과 기록값을 돌려줍니다."""
         nf = self.model._norm(noisy) if hasattr(self.model, "_norm") else noisy.new_ones(noisy.shape[0])
         nf = nf.detach().float()
+        if self.post_band:
+            est_wave = band_weight_torch(est_wave.float(), *self.post_band)
         clean_mag, est_mag = self._mag(clean, nf), self._mag(est_wave, nf)
         c, e = clean.detach().float().cpu().numpy(), est_wave.detach().float().cpu().numpy()
         q = []
