@@ -5,7 +5,7 @@
   python infer.py --ckpt weights/mpsenet_official_ft_gan40.pt weights/mossformergan_ft_gan.pt --ens-weights 0.7 0.3
   python infer.py --ckpt weights/a.pt weights/b.pt        # 여러 가중치의 파형 평균 (가중치 생략 시 같은 비율)
 
-기본으로 출력 대역 가중 후처리(src/postfilter.py, 400–800 Hz 밖 최대 20 dB 감쇠)를 적용합니다. 끄려면 --no-band.
+기본으로 출력 대역 가중 후처리(src/postfilter.py, 400–800 Hz 밖 최대 23 dB 감쇠)를 적용합니다. 끄려면 --no-band.
 
 추론 중 네트워크 다운로드는 없습니다. 실행이 끝나면 출력 형식을 자동 검사합니다.
 """
@@ -33,7 +33,7 @@ MIN_SAMPLES = SAMPLE_RATE // 10  # 0.1초보다 짧은 입력은 0으로 늘려�
 
 
 # 테스트 시 입력 변형 평균: 입력 앞에 0을 붙여 STFT 프레임 위치를 바꾸고(샘플 수), 부호도 뒤집어
-# 각각 복원한 뒤 되돌려 평균합니다. (val 3.672 → 3.684, DEMAND 3.878 → 3.881)
+# 각각 복원한 뒤 되돌려 평균합니다. (감쇠 20 dB 기준 val 3.672 → 3.684, DEMAND 3.878 → 3.881)
 TTA_SHIFTS = (0, 25, 50, 75)
 TTA_SIGNS = (1.0, -1.0)
 
@@ -96,7 +96,7 @@ def main():
     parser.add_argument("--ens-weights", nargs="+", type=float, default=None,
                         help="앙상블 비율 (--ckpt와 같은 개수, 합이 1이 되도록 자동 정규화). 생략 시 같은 비율")
     parser.add_argument("--band", nargs=3, type=float, default=list(DEFAULT_BAND), metavar=("LOW", "HIGH", "ATTEN_DB"),
-                        help="출력 대역 가중 후처리 (기본 400 800 20)")
+                        help="출력 대역 가중 후처리 (기본 400 800 23)")
     parser.add_argument("--no-band", action="store_true", help="대역 가중 후처리를 끕니다 (모델 출력 그대로)")
     parser.add_argument("--no-tta", action="store_true",
                         help="테스트 시 입력 변형 평균(시작 위치 4종 × 부호 2종)을 끕니다 (8배 빠름)")
