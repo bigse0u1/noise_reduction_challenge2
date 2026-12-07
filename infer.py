@@ -32,6 +32,24 @@ SUBMISSION = (("mpsenet_official_ft_gan40.pt", 0.7), ("mossformergan_ft_gan.pt",
 MIN_SAMPLES = SAMPLE_RATE // 10  # 0.1초보다 짧은 입력은 0으로 늘려서 처리
 
 
+# 테스트 시 입력 변형 평균: 입력 앞에 0을 붙여 STFT 프레임 위치를 바꾸고(샘플 수), 부호도 뒤집어
+# 각각 복원한 뒤 되돌려 평균합니다. (val 3.672 → 3.684, DEMAND 3.878 → 3.881)
+TTA_SHIFTS = (0, 25, 50, 75)
+TTA_SIGNS = (1.0, -1.0)
+
+
+def enhance_tta(models, ens: torch.Tensor, wave: torch.Tensor, tta: bool) -> torch.Tensor:
+    """[1, T] 파형 → [T] 앙상블 복원 파형. tta=True면 시작 위치·부호 변형 결과를 평균."""
+    variants = [(s, g) for s in TTA_SHIFTS for g in TTA_SIGNS] if tta else [(0, 1.0)]
+    n = wave.shape[-1]
+    acc = torch.zeros(n, device=wave.device)
+    for shift, sign in variants:
+        x = torch.nn.functional.pad(wave * sign, (shift, 0))
+        outs = torch.stack([m.enhance(x)[0] for m in models])
+        acc += sign * (outs * ens.to(outs)[:, None]).sum(0)[shift: shift + n]
+    return acc / len(variants)
+
+
 def ensemble_weights(ckpts: list[str], weights: list[float] | None) -> torch.Tensor:
     """앙상블 비율 (합 1). weights가 없으면 같은 비율."""
     if weights is None:
@@ -80,6 +98,8 @@ def main():
     parser.add_argument("--band", nargs=3, type=float, default=list(DEFAULT_BAND), metavar=("LOW", "HIGH", "ATTEN_DB"),
                         help="출력 대역 가중 후처리 (기본 400 800 20)")
     parser.add_argument("--no-band", action="store_true", help="대역 가중 후처리를 끕니다 (모델 출력 그대로)")
+    parser.add_argument("--no-tta", action="store_true",
+                        help="테스트 시 입력 변형 평균(시작 위치 4종 × 부호 2종)을 끕니다 (8배 빠름)")
     parser.add_argument("--device", default="auto", help="auto | cuda | cpu")
     parser.add_argument("--subtype", default="PCM_16",
                         help="저장 형식 (PCM_16 | FLOAT | same: 입력과 같게). 기본 PCM_16")
@@ -109,6 +129,7 @@ def main():
               f"{score:.4f}" if score is not None else f"가중치 {ckpt} | {meta['model']['name']}")
     print("앙상블 비율", " / ".join(f"{Path(c).name} {w:.2f}" for c, w in zip(args.ckpt, ens.tolist())))
     print("후처리", "없음" if args.no_band else "대역 가중 {:.0f}–{:.0f} Hz, {:.0f} dB".format(*args.band))
+    print("입력 변형 평균", "없음" if args.no_tta else f"시작 위치 {TTA_SHIFTS} × 부호 {TTA_SIGNS}")
     print(f"장치 {device} | 입력 {len(inputs)}개 | {args.input} → {args.output}")
 
     with torch.inference_mode():
@@ -118,8 +139,7 @@ def main():
                 # STFT 반사 패딩은 입력이 n_fft보다 짧으면 실패하므로, 아주 짧은 파일은 0으로 늘렸다가 자릅니다.
                 padded = np.pad(noisy, (0, max(0, MIN_SAMPLES - len(noisy))))
                 wave = torch.from_numpy(padded).unsqueeze(0).to(device)
-                outs = torch.stack([m.enhance(wave)[0] for m in models])
-                enhanced = (outs * ens.to(outs)[:, None]).sum(0).cpu().numpy()[: len(noisy)]
+                enhanced = enhance_tta(models, ens, wave, not args.no_tta).cpu().numpy()[: len(noisy)]
                 if not args.no_band:
                     enhanced = band_weight(enhanced, *args.band)
                 if enhanced.shape != noisy.shape or not np.isfinite(enhanced).all():

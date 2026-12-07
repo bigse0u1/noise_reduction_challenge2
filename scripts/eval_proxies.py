@@ -43,7 +43,7 @@ def main():
         manifest = pd.read_csv(root / split / "samples.csv", encoding="utf-8-sig")
         out_dir = work / name
         subprocess.run([sys.executable, "infer.py", "--input", str(root / split / "noisy"), "--output", str(out_dir),
-                        "--clean-output", "--no-band", "--ckpt", *args.ckpt], cwd=ROOT, check=True, stdout=subprocess.DEVNULL,
+                        "--clean-output", "--no-band", "--no-tta", "--ckpt", *args.ckpt], cwd=ROOT, check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
         clean = np.stack([read_wav(root / p) for p in manifest.clean_path])
         noisy = np.stack([read_wav(root / p) for p in manifest.noisy_path])
