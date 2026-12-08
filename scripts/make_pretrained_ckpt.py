@@ -1,6 +1,7 @@
 """공개 사전학습 가중치를 우리 추론 형식(dlnr-v1)으로 변환 → infer.py --ckpt 로 바로 사용·앙상블.
 
   python scripts/make_pretrained_ckpt.py mossformergan weights/pretrained/mossformergan_se_16k/last_best_checkpoint.pt weights/mossformergan_zeroshot.pt
+  python scripts/make_pretrained_ckpt.py frcrn weights/pretrained/frcrn_se_16k/last_best_checkpoint.pt weights/frcrn_zeroshot.pt
   python scripts/make_pretrained_ckpt.py mpsenet_official weights/pretrained/mpsenet_g_best_dns weights/mpsenet_dns_zeroshot.pt
 """
 import sys

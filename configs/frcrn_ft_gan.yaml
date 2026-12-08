@@ -1,0 +1,59 @@
+# FRCRN_SE_16K (ClearerVoice, Apache-2.0, 14.0M) 제로샷 가중치 → 2회차와 같은 외부 잡음 혼합 + Metric 판별기로 미세조정 (E32)
+# 목적: MP-SENet·MossFormerGAN과 구조가 다른(복소 U-Net 마스크) 세 번째 앙상블 모델
+# 학습은 모델 출력 파형을 우리 STFT(400/100)로 바꿔 다른 모델과 같은 손실로 계산합니다 (src/models/frcrn.py)
+seed: 42
+run_root: runs
+
+data:
+  root: .
+  cache_dir: null
+  train_splits: [train]
+
+augment:  # ext08_ko와 같은 잡음 조합 (E17)
+  segment_seconds: 2.0
+  mix_prob: 0.8
+  snr_range: [-5, 20]
+  gain_db_range: [-6, 6]
+  noise_roll: true
+  epoch_multiplier: 1
+  synth_prob: 0.1
+  extra_prob: 0.8
+  noise_dirs: [external/musan_split/train, external/babble_train, external/babble_ko_train]
+
+model:
+  name: frcrn
+  kwargs: {n_fft: 400, hop: 100}
+
+loss:  # E22와 같은 손실 가중치 (metric은 train.metric_gan)
+  mag: 0.9
+  phase: 0.3
+  complex: 0.2
+  consistency: 0.2
+  time_l1: 0.2
+loss_options:
+  compress: 0.3
+
+train:
+  init_from: weights/frcrn_zeroshot.pt   # scripts/make_pretrained_ckpt.py frcrn 으로 변환한 HF 가중치
+  metric_gan:
+    weight: 0.05
+    start_epoch: 2    # 1 epoch은 판별기만 학습
+  epochs: 8
+  batch_size: 2
+  lr: 0.00005
+  betas: [0.8, 0.99]
+  weight_decay: 0.0
+  scheduler: cosine
+  warmup_epochs: 1
+  min_lr: 1.0e-6
+  min_delta: 0.001
+  grad_clip: 10.0
+  amp: bf16
+  ema_decay: 0.999
+  num_workers: 4
+  val_every: 1
+  val_batch_size: 1
+  pesq_workers: 8
+  save_every: 2
+  min_epochs: 8
+  early_stop_patience: null

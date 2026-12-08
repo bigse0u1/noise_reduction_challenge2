@@ -34,3 +34,4 @@ docs/
 # 공개 사전학습 가중치 원본·변환본 (학습 재현용, README 6절에서 다시 받음). 제출 가중치는 weights/*_ft.pt
 weights/pretrained/
 weights/mossformergan_zeroshot.pt
+weights/frcrn_zeroshot.pt

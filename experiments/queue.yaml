@@ -175,3 +175,10 @@
 - name: mfgan_postaware
   config: configs/mossformergan_postaware.yaml
   note: 제출 2 MossFormerGAN에서 이어서 4 epoch, post_band 23 dB, metric 0.2
+# ── 2026-12-08 오후: 잡음 종류 확장(B) + 구조가 다른 세 번째 모델(A) ──
+- name: mpsenet_postaware_esc50
+  config: configs/mpsenet_postaware_esc50.yaml
+  note: 제출 3 후보와 같은 설정 + 학습 잡음에 ESC-50 250개 추가 (E33)
+- name: frcrn_ft_gan
+  config: configs/frcrn_ft_gan.yaml
+  note: FRCRN_SE_16K 제로샷 → 2회차 잡음 조합 + Metric 판별기 8 epoch (E32)
