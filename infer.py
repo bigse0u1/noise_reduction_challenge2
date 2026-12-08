@@ -28,7 +28,7 @@ from src.checkpoint import load_model  # noqa: E402
 from src.postfilter import DEFAULT_BAND, band_weight  # noqa: E402
 
 # 제출 모델: 출력 파형의 가중 평균 (2회차). 비율은 외부 잡음 검증셋 5종 평균 PESQ로 고름 (docs E21–E24)
-SUBMISSION = (("mpsenet_postaware.pt", 0.7), ("mossformergan_ft_gan.pt", 0.3))
+SUBMISSION = (("mpsenet_postaware_esc50.pt", 0.7), ("mossformergan_ft_gan.pt", 0.3))
 MIN_SAMPLES = SAMPLE_RATE // 10  # 0.1초보다 짧은 입력은 0으로 늘려서 처리
 
 
