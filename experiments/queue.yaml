@@ -167,3 +167,11 @@
   config: configs/mpsenet_ft_gan_postaware.yaml
   set: [train.metric_gan.weight=0.2]   # config 기본값과 같음 (제출 3)
   note: 위와 같고 metric 손실 0.2 (후처리 후 PESQ 쪽으로 더 강하게)
+# ── 2026-12-08 오전: 후처리 고려 미세조정 확장 (E31) ──
+- name: mpsenet_postaware_b23
+  config: configs/mpsenet_ft_gan_postaware.yaml
+  set: ["train.metric_gan.post_band=[400,800,23]"]
+  note: 제출 3 후보와 같고 학습 때 후처리도 추론과 같은 23 dB
+- name: mfgan_postaware
+  config: configs/mossformergan_postaware.yaml
+  note: 제출 2 MossFormerGAN에서 이어서 4 epoch, post_band 23 dB, metric 0.2
