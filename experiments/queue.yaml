@@ -182,3 +182,7 @@
 - name: frcrn_ft_gan
   config: configs/frcrn_ft_gan.yaml
   note: FRCRN_SE_16K 제로샷 → 2회차 잡음 조합 + Metric 판별기 8 epoch (E32)
+# ── 2026-12-08 저녁: 더 큰 실제 환경 잡음(A) ──
+- name: mpsenet_postaware_esc50_wham
+  config: configs/mpsenet_postaware_esc50_wham.yaml
+  note: 제출 3 후보(ESC-50) + 학습 잡음에 WHAM! 187개(8.9시간) 추가 (E35)

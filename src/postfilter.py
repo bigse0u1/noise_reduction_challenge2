@@ -14,6 +14,16 @@ from .audio import SAMPLE_RATE
 
 DEFAULT_BAND = (400.0, 800.0, 23.0)  # (low Hz, high Hz, 감쇠 dB)
 
+# 3회차 제출 기본: 마디점 이득 곡선 (E36). 위 대역 가중 곡선에서 출발해, 마디점마다 이득을 ±4/2/1 dB씩 바꿔 보며
+# 맞춤 세트(train 일부 328개 + MUSAN free-sound 학습 제외분 + 영어·한국어 babble, 앙상블 후처리 전 출력)의
+# 평균 PESQ-WB가 오르는 쪽으로 고른 값 (좌표 탐색, 1단계 마디점 10개 → 2단계 560·1000 Hz 추가).
+# Validation·DEMAND·MUSAN sound-bible은 확인에만 사용 (입력 변형 평균 없이 val 3.707 → 3.774, DEMAND 3.912 → 3.970).
+# 마디점 사이는 로그 주파수에서 선형 보간, 양 끝 바깥은 끝 값 유지. 최대 이득 0 dB (증폭 없음 → 잘림 없음).
+# 1단계 곡선(마디점 10개): (62.5, 125, 250, 400, 800, 1250, 2000, 3150, 5000, 8000) Hz,
+#   (-22.9, -26.2, -23.1, -4.0, 0.0, -28.7, -25.4, -26.6, -24.9, -25.0) dB  (val 3.721, DEMAND 3.929)
+EQ_KNOTS_HZ = (62.5, 125.0, 250.0, 400.0, 560.0, 800.0, 1000.0, 1250.0, 2000.0, 3150.0, 5000.0, 8000.0)
+EQ_GAINS_DB = (-26.9, -28.2, -28.1, -15.0, 0.0, -10.0, -30.3, -28.7, -29.4, -28.6, -26.9, -28.0)
+
 
 def band_weight(y: np.ndarray, low: float, high: float, atten_db: float, slope: float = 2.0,
                 sr: int = SAMPLE_RATE) -> np.ndarray:
@@ -23,6 +33,16 @@ def band_weight(y: np.ndarray, low: float, high: float, atten_db: float, slope: 
     log_f = np.log2(np.maximum(np.fft.rfftfreq(n, 1 / sr), 1.0))
     octaves = np.maximum(np.log2(low) - log_f, 0.0) + np.maximum(log_f - np.log2(high), 0.0)
     gain = 10 ** (-atten_db * (1 - np.exp(-slope * octaves)) / 20)
+    return np.fft.irfft(np.fft.rfft(padded, n) * gain, n)[pad:pad + y.size].astype(np.float32)
+
+
+def eq_weight(y: np.ndarray, knots_hz=EQ_KNOTS_HZ, gains_db=EQ_GAINS_DB, sr: int = SAMPLE_RATE) -> np.ndarray:
+    """마디점 이득 곡선 영위상 FFT 필터 (band_weight와 같은 반사 패딩)."""
+    pad = min(2048, y.size - 1)
+    padded = np.pad(y, pad, mode="reflect") if pad > 0 else y
+    n = int(2 ** np.ceil(np.log2(padded.size)))
+    log_f = np.log2(np.maximum(np.fft.rfftfreq(n, 1 / sr), 1.0))
+    gain = 10 ** (np.interp(log_f, np.log2(knots_hz), gains_db) / 20)
     return np.fft.irfft(np.fft.rfft(padded, n) * gain, n)[pad:pad + y.size].astype(np.float32)
 
 

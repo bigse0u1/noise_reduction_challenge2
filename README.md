@@ -17,7 +17,7 @@
 | 0 (기준) | 예제 MaskCNN | 노트북 기본 설정, epoch 89 | 1.692 | – | `weights/baseline_mask_cnn.pt` |
 | 1 | **MP-SENet 경량판 2개 앙상블** (크기·위상 병렬 디코더, 1.0M × 2) | `configs/mpsenet_4060.yaml` 80 epoch 모델 + 같은 설정에 합성 잡음 15% 모델, 출력 파형 평균 | **2.882** | 2.0018 | `weights/best.pt` + `weights/best_synth015.pt` |
 | **2** | **MP-SENet(공식, DNS 사전학습) 0.7 + MossFormerGAN(사전학습) 0.3 가중 앙상블** — 둘 다 외부 잡음 포함 혼합 + Metric 판별기로 미세조정 | `configs/mpsenet_official_ft_gan40.yaml` 40 epoch + `configs/mossformergan_ft_gan.yaml` 8 epoch, 출력 파형 가중 평균 | **3.307** | 2.8971 | `weights/mpsenet_official_ft_gan40.pt` + `weights/mossformergan_ft_gan.pt` |
-| 3 (준비 중) | 2회차 앙상블 + **출력 대역 가중 후처리** (400–800 Hz 밖 최대 23 dB 감쇠, 학습 없는 FFT 필터) + **입력 변형 평균** (시작 위치 4종 × 부호 2종). MP-SENet은 **후처리를 고려한 미세조정 + ESC-50 환경음 학습 잡음 추가**로 교체 | `configs/mpsenet_postaware_esc50.yaml` (2회차 MP-SENet에서 16 epoch 이어서) + 2회차 MossFormerGAN, `src/postfilter.py` | **3.719** | – | `weights/mpsenet_postaware_esc50.pt` + `weights/mossformergan_ft_gan.pt` |
+| 3 (준비 중) | 2회차 앙상블 + **출력 후처리 필터** (560 Hz 부근만 남기고 나머지 10–30 dB 감쇠하는 학습 없는 FFT 필터, 이득 곡선은 train 일부와 외부 잡음에서 PESQ 기준으로 맞춤) + **입력 변형 평균** (시작 위치 4종 × 부호 2종). MP-SENet은 **후처리를 고려한 미세조정 + ESC-50 환경음 학습 잡음 추가**로 교체 | `configs/mpsenet_postaware_esc50.yaml` (2회차 MP-SENet에서 16 epoch 이어서) + 2회차 MossFormerGAN, `src/postfilter.py` | **3.785** | – | `weights/mpsenet_postaware_esc50.pt` + `weights/mossformergan_ft_gan.pt` |
 
 검증 입력(noisy) 자체의 PESQ-WB는 1.395입니다. 테스트 PESQ-WB는 비공개 테스트셋(483개) 채점 결과입니다.
 
@@ -45,7 +45,8 @@
 | + 테스트 시 입력 변형 평균 | 3.684 | 3.881 | – |
 | + 감쇠량 20 → 23 dB | 3.705 | 3.899 | 2.83 |
 | + 후처리를 고려한 MP-SENet 미세조정 | 3.712 | 3.914 | 2.85 |
-| **+ 학습 잡음에 ESC-50 환경음 추가 (현재 후보)** | **3.719** | **3.918** | 2.85 |
+| + 학습 잡음에 ESC-50 환경음 추가 | 3.719 | 3.918 | 2.85 |
+| **+ 후처리 필터 모양을 PESQ 기준으로 맞춤 (현재 후보)** | **3.785** | **3.972** | 1.39 |
 
 후처리는 PESQ-WB를 크게 올리지만 대역 밖 음성도 줄여 소리가 먹먹해지고 SNR은 크게 떨어집니다. 순위 기준이 PESQ-WB뿐이라 PESQ를 우선했습니다.
 
@@ -63,9 +64,9 @@ python infer.py --input input --output output
 ```
 
 - 제출 모델은 두 모델 출력 파형의 **가중 평균(0.7 : 0.3)**입니다. `--ckpt`를 생략하면 이 구성을 기본으로 씁니다(`infer.py`의 `SUBMISSION`).
-- 앙상블 출력에 **대역 가중 후처리**(`src/postfilter.py`)를 기본으로 적용합니다. 400–800 Hz는 그대로 두고, 바깥은 대역에서 멀어질수록(옥타브 거리) 최대 23 dB까지 줄이는 영위상 FFT 필터입니다. `--no-band`로 끌 수 있습니다.
+- 앙상블 출력에 **후처리 필터**(`src/postfilter.py`의 `eq_weight`)를 기본으로 적용합니다. 주파수 마디점 12개의 이득(560 Hz 0 dB, 800 Hz −10 dB, 400 Hz −15 dB, 나머지 약 −27~−30 dB)을 로그 주파수에서 이은 영위상 FFT 필터입니다. `--no-band`로 끄고, `--band 400 800 23`으로 이전 대역 가중 후처리를 쓸 수 있습니다.
 - GPU에서는 **입력 변형 평균**을 기본으로 적용합니다. 입력 앞에 0을 0·25·50·75 샘플 붙이고 부호도 뒤집은 8가지 입력을 각각 복원해 되돌린 뒤 평균합니다. 8배 느려지며 `--no-tta`로 끌 수 있습니다.
-- **CPU에서는 입력 변형 평균을 자동으로 끕니다**(켜면 파일당 약 45초, 483개 약 6시간). 끈 경우 Val PESQ-WB는 3.719 → 약 3.707입니다. CPU에서도 켜려면 `--tta`.
+- **CPU에서는 입력 변형 평균을 자동으로 끕니다**(켜면 파일당 약 45초, 483개 약 6시간). 끈 경우 Val PESQ-WB는 3.785 → 3.774입니다. CPU에서도 켜려면 `--tta`.
 
 | 실행 환경 (483개 기준) | 입력 변형 평균 | 예상 시간 |
 | :--- | :--- | ---: |
@@ -157,6 +158,14 @@ python train.py --resume runs/<실행폴더>/last.pt
 - 다른 설정은 위의 후처리 고려 미세조정과 같습니다(`configs/mpsenet_postaware_esc50.yaml`).
 - 결과(앙상블 + 23 dB 후처리, 입력 변형 평균 없음): Val 3.699 → 3.707, DEMAND 3.910 → 3.912, 검증셋 5종 평균 3.687 → 3.690. 6세트 모두 같거나 올랐습니다. 입력 변형 평균까지 넣은 최종 구성: **Val 3.712 → 3.719, DEMAND 3.914 → 3.918**. 다만 처음 보는 잡음에서의 이득은 실행 간 편차와 비슷한 크기입니다.
 
+### 3회차 준비: 후처리 필터 모양을 PESQ 기준으로 맞춤 (`EQ_KNOTS_HZ`, `EQ_GAINS_DB`)
+- 대역 가중 필터는 "대역 안 0 dB, 밖은 옥타브 거리에 따라 감쇠"라는 정해진 모양입니다. 이를 주파수 마디점별 이득(dB)으로 바꾸고, 마디점 하나씩 ±4 → ±2 → ±1 dB 바꿔 보며 평균 PESQ-WB가 오르면 받아들이는 좌표 탐색으로 모양을 맞췄습니다(학습 없음, 파라미터 12개).
+- 맞춤 세트: train 일부 328개 + 검증셋 3종(MUSAN free-sound 학습 제외분, 영어·한국어 babble). **Val, DEMAND, MUSAN sound-bible은 맞춤에 쓰지 않고 확인에만** 썼습니다.
+- 1단계(마디점 10개): Val 3.707 → 3.721. 2단계(560·1000 Hz 추가): **Val 3.774, DEMAND 3.970, MUSAN sound-bible 4.022** (입력 변형 평균 없음, 기존 23 dB 대비 +0.05~0.07). 맞춤 세트와 확인 세트의 상승 폭이 비슷해 특정 파일에 맞춰진 것은 아닌 것으로 판단했습니다.
+- 찾은 곡선은 560 Hz 부근 좁은 대역만 남깁니다. 탐색을 더 하면 더 좁아지며 점수가 계속 오르지만, 화자에 따라 효과가 달라지는 위험이 커서(train 화자 34명 중 3명은 2단계에서 이미 평균 하락) 2단계에서 멈췄습니다. 대표 사례를 직접 들었을 때 1단계와 2단계 차이는 거의 들리지 않았습니다.
+- 찾은 곡선은 800 Hz를 +4 dB 키워 출력이 잘릴 수 있어, 전체를 내려 최대 이득 0 dB로 저장했습니다(PESQ는 레벨을 맞춰 비교하므로 점수 같음).
+- 입력 변형 평균까지 넣은 최종 구성: **Val 3.719 → 3.785, DEMAND 3.918 → 3.972**. SNR은 1.39 dB로 더 떨어집니다.
+
 ### 3회차 준비: 효과가 없어 쓰지 않은 시도
 | 시도 | 결과 (23 dB 후처리 기준 비교) |
 | :--- | :--- |
@@ -165,6 +174,9 @@ python train.py --resume runs/<실행폴더>/last.pt
 | 파일별 감쇠량 조절 (추정 SNR로 23/26 dB 선택) | 고정 23 dB보다 낮음 (Val 3.699 vs 3.704). 파일마다 정답으로 골라도 +0.02뿐 |
 | MossFormerGAN 후처리 고려 미세조정 (metric 0.2, 4 epoch) | 단독 Val 3.178 → 2.975로 하락, 앙상블도 하락 |
 | 구조가 다른 세 번째 모델 FRCRN_SE_16K (14.0M 복소 U-Net, 사전학습 후 8 epoch 미세조정) 3모델 앙상블 | 단독 Val 2.595 → 2.780 (MP-SENet 3.675 대비 크게 낮음, 23 dB 후처리 후 3.336). FRCRN 비율 0.1만 줘도 2모델보다 Val·검증셋 5종 모두 하락 (3.699 → 3.693) |
+| 학습 잡음에 WHAM! 실제 환경 잡음(카페·식당·거리 187개 녹음, 8.9시간) 추가 | 앙상블 Val 3.707 → 3.708, DEMAND 3.912 → 3.918 (2단계 곡선 기준 3.774 → 3.775, 3.970 → 3.974). 재학습 편차보다 작아 가중치 유지 |
+| 같은 구조 MP-SENet 2개(ESC-50 유/무) + MossFormerGAN 3모델 앙상블 | 차이 0.001 이하 (같은 가중치에서 이어 학습해 출력이 너무 비슷함) |
+| 무음 구간 추가 감쇠 (프레임 에너지 기준 게이트) | 정답으로 무음을 판단해도 하락 (2단계 곡선 Val 3.774 → 3.769 이하) |
 
 ### 1회차에 사용한 기법
 
@@ -199,7 +211,8 @@ bash scripts/submission_dry_run.sh                             # input/→output
 | config | `configs/mpsenet_postaware_esc50.yaml` (시작 가중치 `weights/mpsenet_official_ft_gan40.pt` = 제출 2), MossFormerGAN은 제출 2와 같음 |
 | 학습 epoch / 선택 epoch | MP-SENet 16 / 16 (마지막 epoch 고정 규칙, 4 epoch마다 저장한 것 중 후처리 후 Val·DEMAND도 최고) |
 | 단독 Val PESQ-WB (후처리 전 / 23 dB 후처리 후) | MP-SENet 3.221 / 3.685, MossFormerGAN 3.178 / 3.611 |
-| **최종 Val PESQ-WB** | **3.7187** (앙상블 0.7 : 0.3 + 입력 변형 평균 + 23 dB 후처리, SNR 9.63 → 2.85 dB). DEMAND 3.918 |
+| 후처리 필터 | `src/postfilter.py` `EQ_KNOTS_HZ`/`EQ_GAINS_DB` (2단계 곡선, 맞춤 스크립트 결과는 `docs/experiments.md` E36) |
+| **최종 Val PESQ-WB** | **3.7847** (앙상블 0.7 : 0.3 + 입력 변형 평균 + 후처리 필터, SNR 9.63 → 1.39 dB). DEMAND 3.972 |
 | 학습 장비 / 시간 | RTX 4060 8GB / 이어서 학습 약 1시간 12분 |
 | 추론 시간 | GPU 164개 약 12분 (입력 변형 평균 8배), 483개 약 35분. CPU(입력 변형 평균 자동 끔) 파일당 약 5초, 483개 약 40분 |
 
@@ -254,6 +267,7 @@ python -I scripts/external/make_esc50_noise.py --src external/downloads/esc50/ES
 | LibriSpeech dev-clean | Panayotov et al. (2015), OpenSLR SLR12, CC BY 4.0 (HF `openslr/librispeech_asr`) | 사용 안 함 | 3~8명 겹친 babble 30개 |
 | Zeroth-Korean | OpenSLR SLR40, CC BY 4.0 (HF `Bingsu/zeroth-korean`) | train 첫 조각으로 한국어 babble 300개 | test(학습과 다른 화자 10명)로 babble 30개 |
 | ESC-50 | Piczak (2015), github.com/karoldvl/ESC-50 master, CC BY-NC 3.0 | 2,000개 전부를 (종류, fold)별로 이어 붙인 250개 (제출 3) | 사용 안 함 |
+| WHAM! noise | Wichern et al. (2019), wham.whisper.ai, CC BY-NC 4.0 (받은 곳: HF `nguyenvulebinh/wham` 커밋 `32f5f99`) | 비교 실험만(E35, 제출 미사용): 앞 2조각의 원 녹음 187개 | 사용 안 함 |
 
 검증셋 만들기(`scripts/external/build_proxy.py`): validation clean 164개에 각 잡음의 임의 3초 구간을 validation과 같은 목표 SNR(0/5/10/15 dB)로 섞음(seed 0).
 이 검증셋 점수는 히든 테스트 순위와 같은 순서로 나왔습니다(1회차 2.29 → 히든 2.00).

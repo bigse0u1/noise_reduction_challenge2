@@ -26,7 +26,7 @@ import pandas as pd  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from src.audio import pesq_wb_batch, read_wav, snr_db  # noqa: E402
-from src.postfilter import DEFAULT_BAND, band_weight  # noqa: E402
+from src.postfilter import DEFAULT_BAND, EQ_GAINS_DB, EQ_KNOTS_HZ, band_weight  # noqa: E402
 
 plt.rcParams["font.family"] = ["Noto Sans CJK JP", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
@@ -106,9 +106,10 @@ def main():
 
     # 대표 사례: 3회차 개선 폭이 큰 것, 중간, 3회차 점수가 가장 낮은 것
     gain = per["pesq_sub3"] - per["pesq_noisy"]
-    picks = {"개선 폭 최대": int(gain.idxmax()),
-             "중간 사례": int((per["pesq_sub3"] - per["pesq_sub3"].median()).abs().idxmin()),
-             "가장 어려운 사례": int(per["pesq_sub3"].idxmin())}
+    # 대표 사례는 처음 고른 3개(23 dB 후처리 후보 기준: 개선 폭 최대 / 중간 / 최저)로 고정 → 청취 결과와 같은 파일
+    fixed = {"개선 폭 최대": "speaker040_utt01_seg0009", "중간 사례": "speaker015_utt02_seg0013",
+             "가장 어려운 사례": "speaker016_utt02_seg0010"}
+    picks = {k: int(per.index[per["segment_id"] == v][0]) for k, v in fixed.items()}
     rows = []
     for label, i in picks.items():
         r = per.loc[i]
@@ -130,15 +131,19 @@ def main():
                      "noisy": r.pesq_noisy, "2회차": r.pesq_sub2, "3회차 후보": r.pesq_sub3, "그림": fname})
     pd.DataFrame(rows).to_csv(args.out / "tables" / "representative_cases.csv", index=False)
 
-    # 후처리 필터 응답 그림
+    # 후처리 필터 응답 그림: 처음 쓴 대역 가중 곡선 vs 제출 곡선(마디점, E36)
     f = np.linspace(20, 8000, 2000)
     low, high, atten = DEFAULT_BAND
     oct_ = np.maximum(np.log2(low) - np.log2(f), 0) + np.maximum(np.log2(f) - np.log2(high), 0)
     fig, ax = plt.subplots(figsize=(6, 3.2))
-    for a in [20, 23, 30]:
-        ax.semilogx(f, -a * (1 - np.exp(-2 * oct_)), label=f"최대 {a} dB" + (" (제출)" if a == atten else ""))
-    ax.set_xlabel("주파수 (Hz)"); ax.set_ylabel("이득 (dB)"); ax.set_title("출력 대역 가중 후처리 (400–800 Hz 통과)")
-    ax.grid(alpha=0.3, which="both"); ax.legend(fontsize=8)
+    ax.semilogx(f, -atten * (1 - np.exp(-2 * oct_)), label=f"대역 가중 400–800 Hz, 최대 {atten:.0f} dB (3회차 초기)")
+    stage1 = ((62.5, 125, 250, 400, 800, 1250, 2000, 3150, 5000, 8000),
+              (-22.9, -26.2, -23.1, -4.0, 0.0, -28.7, -25.4, -26.6, -24.9, -25.0))
+    ax.semilogx(f, np.interp(np.log2(f), np.log2(stage1[0]), stage1[1]), "--", label="맞춘 곡선 1단계 (마디점 10개)")
+    ax.semilogx(f, np.interp(np.log2(f), np.log2(EQ_KNOTS_HZ), EQ_GAINS_DB), label="맞춘 곡선 2단계 (제출)", lw=2)
+    ax.plot(EQ_KNOTS_HZ, EQ_GAINS_DB, "o", ms=3, color="C2")
+    ax.set_xlabel("주파수 (Hz)"); ax.set_ylabel("이득 (dB)"); ax.set_title("출력 후처리 필터 응답")
+    ax.grid(alpha=0.3, which="both"); ax.legend(fontsize=7)
     fig.tight_layout(); fig.savefig(args.out / "figures" / "postfilter_response.png", dpi=150); plt.close(fig)
 
     print(overall.round(3).to_string())
