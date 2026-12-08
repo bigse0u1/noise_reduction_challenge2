@@ -36,6 +36,18 @@
 | **MossFormerGAN 미세조정 + Metric 판별기 (8 epoch)** | 3.178 | 3.151 | 2.457 | 2.877 |
 | **2회차 제출: 앙상블 0.7 : 0.3 (판별기 모델 둘)** | **3.307** | **3.303** | **2.686** | **3.082** |
 
+**3회차 준비 (진행 중):** 2회차 앙상블에 학습 없는 후처리·추론 기법을 더하고, MP-SENet을 후처리에 맞춰 다시 미세조정했습니다(4절 "3회차 준비"). 단계별 점수(입력 변형 평균·후처리 포함, `infer.py` 기본 실행으로 확인):
+
+| 단계 | Val | DEMAND (처음 보는 잡음) | Val SNR (dB) |
+| :--- | ---: | ---: | ---: |
+| 2회차 제출 | 3.307 | 3.542 | 19.65 |
+| + 출력 대역 가중 후처리 (20 dB) | 3.672 | 3.878 | 3.19 |
+| + 테스트 시 입력 변형 평균 | 3.684 | 3.881 | – |
+| + 감쇠량 20 → 23 dB | 3.705 | 3.899 | 2.83 |
+| **+ 후처리를 고려한 MP-SENet 미세조정 (현재 후보)** | **3.712** | **3.914** | 2.85 |
+
+후처리는 PESQ-WB를 크게 올리지만 대역 밖 음성도 줄여 소리가 먹먹해지고 SNR은 크게 떨어집니다. 순위 기준이 PESQ-WB뿐이라 PESQ를 우선했습니다.
+
 ---
 
 ## 1. 추론 (조교 실행용)
@@ -127,7 +139,15 @@ python train.py --resume runs/<실행폴더>/last.pt
 - 추론 때 항상 대역 가중 후처리를 하므로, Metric 판별기가 **후처리를 거친 출력**의 PESQ-WB를 예측하도록 학습하고 생성기도 그 점수를 높이도록 학습합니다. 후처리 필터는 미분 가능한 torch 버전(`band_weight_torch`, numpy 버전과 오차 2e-7)을 씁니다. 복원 손실(크기·위상·복소·일관성·파형)은 후처리 전 출력에 그대로 걸어 모델이 망가지지 않게 했습니다.
 - 2회차 MP-SENet에서 16 epoch 이어서 학습(lr 5e-5, 외부 잡음 80%, metric 손실 0.2, 학습 때 후처리 20 dB). metric 0.05도 비교했지만 0.2가 더 좋았습니다.
 - 결과(23 dB 후처리 포함): MP-SENet 단독 Val 3.672 → 3.675, DEMAND 3.880 → 3.894. 후처리 전 점수는 오히려 내려가고(3.275 → 3.245) 후처리 후 점수가 올라, 의도대로 후처리와 잘 맞는 출력을 학습했습니다. 앙상블 + 입력 변형 평균까지 넣은 최종 구성: **Val 3.705 → 3.712, DEMAND 3.899 → 3.914**. 검증셋 6종(Val + 5종) 모두에서 올랐습니다.
-- 효과가 없어 쓰지 않은 시도: 외부 잡음 비율을 낮춘 이어학습(Val 3.650 → 3.635), 저장된 epoch 가중치 평균(변화 ±0.003), 파일별 감쇠량 조절(추정 SNR로 23/26 dB 선택 → 고정 23 dB보다 낮음).
+- 같은 방식으로 학습 때 후처리도 23 dB로 맞춘 실행은 기준과 거의 같았습니다(앙상블 Val 3.697 vs 후보 3.699). 이득이 실행 간 편차 수준일 수 있어, 최종 판단은 검증셋 6종 모두에서 앞선 실행을 기준으로 했습니다.
+
+### 3회차 준비: 효과가 없어 쓰지 않은 시도
+| 시도 | 결과 (23 dB 후처리 기준 비교) |
+| :--- | :--- |
+| 외부 잡음 비율을 80% → 30%/50%로 낮춘 이어학습 (Val의 본 잡음 비중 ↑) | MP-SENet 단독 Val 3.650 → 3.631 / 3.635 (20 dB 기준), 낮은 학습률로 더 돌리면 오히려 하락 |
+| 저장된 epoch 가중치 평균 (epoch 16~40) | 변화 ±0.003 (학습 중 EMA가 이미 평균 역할) |
+| 파일별 감쇠량 조절 (추정 SNR로 23/26 dB 선택) | 고정 23 dB보다 낮음 (Val 3.699 vs 3.704). 파일마다 정답으로 골라도 +0.02뿐 |
+| MossFormerGAN 후처리 고려 미세조정 (metric 0.2, 4 epoch) | 단독 Val 3.178 → 2.975로 하락, 앙상블도 하락 |
 
 ### 1회차에 사용한 기법
 
@@ -146,10 +166,10 @@ python train.py --resume runs/<실행폴더>/last.pt
 ```bash
 python evaluate.py --ckpt runs/<실행폴더>/best.pt               # 검증셋 PESQ/SNR + 잡음 종류·SNR별 표
 python evaluate.py --ckpt weights/a.pt weights/b.pt            # 앙상블 (같은 비율)
-python evaluate.py --ckpt weights/mpsenet_official_ft_gan40.pt weights/mossformergan_ft_gan.pt --ens-weights 0.7 0.3   # 제출 2
+python evaluate.py --ckpt weights/mpsenet_official_ft_gan40.pt weights/mossformergan_ft_gan.pt --ens-weights 0.7 0.3   # 제출 2 (모델 출력만, 후처리·입력 변형 평균 없음)
 python scripts/ens_sweep.py <tagA> <tagB>                      # eval_proxies 출력으로 앙상블 비율 비교
 python scripts/eval_proxies.py --ckpt <가중치> --tag <이름>     # 처음 보는 잡음 검증셋 5종 평가 (external/proxy 필요)
-bash scripts/submission_dry_run.sh                             # input/→output/ 제출 리허설 + 채점 (기본: 제출 가중치)
+bash scripts/submission_dry_run.sh                             # input/→output/ 제출 리허설 + 채점 (기본: 제출 가중치, 후처리·입력 변형 평균 포함 = 최종 점수)
 ```
 
 ## 6. 재현 정보 (제출마다 갱신)
