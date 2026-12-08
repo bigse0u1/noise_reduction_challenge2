@@ -4,8 +4,8 @@
 | :--- | :--- |
 | 조 / 팀명 | 15조 / 조교님짱 |
 | 팀원 | 이태경, 김영은, 김윤수 |
-| 제출 회차 | 2회차 |
-| 제출 버전 | submission-2 (태그) |
+| 제출 회차 | 3회차 |
+| 제출 버전 | submission-3 (태그) |
 
 16 kHz 모노 잡음 음성에서 배경 잡음을 줄이는 딥러닝 모델의 학습·추론 코드입니다.
 평가 지표는 비공개 테스트셋의 **PESQ-WB 산술평균**입니다.
@@ -17,7 +17,7 @@
 | 0 (기준) | 예제 MaskCNN | 노트북 기본 설정, epoch 89 | 1.692 | – | `weights/baseline_mask_cnn.pt` |
 | 1 | **MP-SENet 경량판 2개 앙상블** (크기·위상 병렬 디코더, 1.0M × 2) | `configs/mpsenet_4060.yaml` 80 epoch 모델 + 같은 설정에 합성 잡음 15% 모델, 출력 파형 평균 | **2.882** | 2.0018 | `weights/best.pt` + `weights/best_synth015.pt` |
 | **2** | **MP-SENet(공식, DNS 사전학습) 0.7 + MossFormerGAN(사전학습) 0.3 가중 앙상블** — 둘 다 외부 잡음 포함 혼합 + Metric 판별기로 미세조정 | `configs/mpsenet_official_ft_gan40.yaml` 40 epoch + `configs/mossformergan_ft_gan.yaml` 8 epoch, 출력 파형 가중 평균 | **3.307** | 2.8971 | `weights/mpsenet_official_ft_gan40.pt` + `weights/mossformergan_ft_gan.pt` |
-| 3 (준비 중) | 2회차 앙상블 + **출력 후처리 필터** (560 Hz 부근만 남기고 나머지 10–30 dB 감쇠하는 학습 없는 FFT 필터, 이득 곡선은 train 일부와 외부 잡음에서 PESQ 기준으로 맞춤) + **입력 변형 평균** (시작 위치 4종 × 부호 2종). MP-SENet은 **후처리를 고려한 미세조정 + ESC-50 환경음 학습 잡음 추가**로 교체 | `configs/mpsenet_postaware_esc50.yaml` (2회차 MP-SENet에서 16 epoch 이어서) + 2회차 MossFormerGAN, `src/postfilter.py` | **3.785** | – | `weights/mpsenet_postaware_esc50.pt` + `weights/mossformergan_ft_gan.pt` |
+| **3** | 2회차 앙상블 + **출력 후처리 필터** (560 Hz 부근만 남기고 나머지 10–30 dB 감쇠하는 학습 없는 FFT 필터, 이득 곡선은 train 일부와 외부 잡음에서 PESQ 기준으로 맞춤) + **입력 변형 평균** (시작 위치 4종 × 부호 2종). MP-SENet은 **후처리를 고려한 미세조정 + ESC-50 환경음 학습 잡음 추가**로 교체 | `configs/mpsenet_postaware_esc50.yaml` (2회차 MP-SENet에서 16 epoch 이어서) + 2회차 MossFormerGAN, `src/postfilter.py` | **3.785** | – | `weights/mpsenet_postaware_esc50.pt` + `weights/mossformergan_ft_gan.pt` |
 
 검증 입력(noisy) 자체의 PESQ-WB는 1.395입니다. 테스트 PESQ-WB는 비공개 테스트셋(483개) 채점 결과입니다.
 
@@ -36,7 +36,7 @@
 | **MossFormerGAN 미세조정 + Metric 판별기 (8 epoch)** | 3.178 | 3.151 | 2.457 | 2.877 |
 | **2회차 제출: 앙상블 0.7 : 0.3 (판별기 모델 둘)** | **3.307** | **3.303** | **2.686** | **3.082** |
 
-**3회차 준비 (진행 중):** 2회차 앙상블에 학습 없는 후처리·추론 기법을 더하고, MP-SENet을 후처리에 맞춰 다시 미세조정했습니다(4절 "3회차 준비"). 단계별 점수(입력 변형 평균·후처리 포함, `infer.py` 기본 실행으로 확인):
+**3회차:** 2회차 앙상블에 학습 없는 후처리·추론 기법을 더하고, MP-SENet을 후처리에 맞춰 다시 미세조정했습니다(4절 "3회차 준비"). 단계별 점수(입력 변형 평균·후처리 포함, `infer.py` 기본 실행으로 확인):
 
 | 단계 | Val | DEMAND (처음 보는 잡음) | Val SNR (dB) |
 | :--- | ---: | ---: | ---: |
@@ -203,7 +203,7 @@ bash scripts/submission_dry_run.sh                             # input/→output
 
 ## 6. 재현 정보 (제출마다 갱신)
 
-### 제출 3 (준비 중)
+### 제출 3
 
 | 항목 | 값 |
 | :--- | :--- |
