@@ -1,11 +1,13 @@
-torch>=2.4
-numpy
-scipy
-pandas
-soundfile
-pyyaml
-tqdm
-matplotlib
-# pesq==0.0.4 는 scripts/setup_env.sh 에서 --no-build-isolation 으로 따로 설치합니다.
+# 검증한 버전 (Python 3.10.12, Ubuntu 22.04, 2026-12-08 새 가상환경에서 설치·추론 확인)
+# torch는 scripts/setup_env.sh 가 CUDA 12.8 빌드로 설치합니다. CPU만 있으면 아래 줄 그대로 설치돼도 동작합니다.
+torch==2.11.0
+numpy==2.2.6
+scipy==1.15.3
+pandas==2.3.3
+soundfile==0.14.0
+pyyaml==6.0.4
+tqdm==4.70.1
+matplotlib==3.10.9
 einops==0.8.2                  # MossFormerGAN (ClearerVoice 코드) 의존성
 rotary-embedding-torch==0.9.2  # MossFormerGAN (ClearerVoice 코드) 의존성
+# pesq==0.0.4 는 학습·평가에만 필요하며 scripts/setup_env.sh 에서 --no-build-isolation 으로 따로 설치합니다.

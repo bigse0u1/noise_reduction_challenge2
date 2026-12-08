@@ -14,7 +14,7 @@ python -m pip install -U pip
 
 # torch: 이미 CUDA 빌드가 있으면 건너뜀. RTX 5090(Blackwell)은 CUDA 12.8 이상 빌드가 필요합니다.
 if ! python -c "import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)" 2>/dev/null; then
-  python -m pip install torch --index-url https://download.pytorch.org/whl/cu128
+  python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
 fi
 
 python -m pip install -r requirements.txt

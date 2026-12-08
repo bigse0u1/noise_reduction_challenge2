@@ -57,29 +57,38 @@
 # 1) 환경 설치 (최초 1회)
 bash scripts/setup_env.sh && source .venv/bin/activate
 
-# 2) 테스트 WAV를 input/ 에 넣고 실행
+# 2) 테스트 WAV를 input/ 에 넣고 실행 (GPU 권장)
 python infer.py --input input --output output
 # 위와 같음: python infer.py --input input --output output --ckpt weights/mpsenet_postaware_esc50.pt weights/mossformergan_ft_gan.pt --ens-weights 0.7 0.3
 ```
 
 - 제출 모델은 두 모델 출력 파형의 **가중 평균(0.7 : 0.3)**입니다. `--ckpt`를 생략하면 이 구성을 기본으로 씁니다(`infer.py`의 `SUBMISSION`).
 - 앙상블 출력에 **대역 가중 후처리**(`src/postfilter.py`)를 기본으로 적용합니다. 400–800 Hz는 그대로 두고, 바깥은 대역에서 멀어질수록(옥타브 거리) 최대 23 dB까지 줄이는 영위상 FFT 필터입니다. `--no-band`로 끌 수 있습니다.
-- 추론 시 **입력 변형 평균**을 기본으로 적용합니다. 입력 앞에 0을 0·25·50·75 샘플 붙이고 부호도 뒤집은 8가지 입력을 각각 복원해 되돌린 뒤 평균합니다. 8배 느려지며(Val 164개 약 12분, RTX 4060 8GB) `--no-tta`로 끌 수 있습니다.
+- GPU에서는 **입력 변형 평균**을 기본으로 적용합니다. 입력 앞에 0을 0·25·50·75 샘플 붙이고 부호도 뒤집은 8가지 입력을 각각 복원해 되돌린 뒤 평균합니다. 8배 느려지며 `--no-tta`로 끌 수 있습니다.
+- **CPU에서는 입력 변형 평균을 자동으로 끕니다**(켜면 파일당 약 45초, 483개 약 6시간). 끈 경우 Val PESQ-WB는 3.719 → 약 3.707입니다. CPU에서도 켜려면 `--tta`.
+
+| 실행 환경 (483개 기준) | 입력 변형 평균 | 예상 시간 |
+| :--- | :--- | ---: |
+| GPU (RTX 4060 8GB) | 켬 (기본) | 약 35분 |
+| CPU (24스레드) | 끔 (기본) | 약 40분 |
+| CPU + `--tta` | 켬 | 약 6시간 |
 - 파일은 **하나씩** 처리합니다. 공식 MP-SENet 코드는 배치 안의 샘플끼리 섞여 계산되는 구조라서, 여러 파일을 한 배치로 넣으면 결과가 달라집니다.
 
 - `input/`의 모든 `.wav`를 처리해 `output/`에 **같은 파일명, 같은 표본 수, 16 kHz 모노, PCM 16-bit**로 저장합니다.
 - 가중치 파일 하나에 모델 구조와 설정이 모두 들어 있어서, 추론할 때 config 파일이나 추가 다운로드가 필요 없습니다.
 - 끝나면 출력 형식을 자동 검사합니다(누락·추가 WAV·길이·형식·NaN). `--clean-output`을 주면 `output/`에 남아 있던 WAV를 먼저 지웁니다.
-- GPU가 없으면 CPU로 실행됩니다(`--device cpu`).
+- GPU가 없으면 CPU로 실행됩니다(`--device cpu`로 지정 가능).
 - 경로는 모두 저장소 루트 기준 상대 경로라서 **절대 경로를 고칠 필요가 없습니다.**
 
 ## 2. 환경
 
 | 항목 | 버전 |
 | :--- | :--- |
-| Python | 3.10 – 3.12 권장 |
-| PyTorch | 2.4 이상 (RTX 5090은 CUDA 12.8 이상 빌드) |
-| 기타 | `requirements.txt` (MossFormerGAN용 `einops`, `rotary-embedding-torch` 포함), `pesq==0.0.4` |
+| Python | 3.10.12 (확인한 버전) |
+| PyTorch | 2.11.0 (CUDA 12.8 빌드, `scripts/setup_env.sh`가 설치) |
+| 기타 | `requirements.txt`에 버전 고정 (MossFormerGAN용 `einops`, `rotary-embedding-torch` 포함), `pesq==0.0.4`(학습·평가용) |
+
+새로 clone한 저장소에서 `bash scripts/setup_env.sh` → `python infer.py`까지 실행해, 기존 환경과 출력이 완전히 같음을 확인했습니다(2026-12-08).
 
 `pesq`는 C 확장이라 빌드 도구가 필요합니다(Ubuntu: `sudo apt install build-essential`).
 
@@ -192,7 +201,7 @@ bash scripts/submission_dry_run.sh                             # input/→output
 | 단독 Val PESQ-WB (후처리 전 / 23 dB 후처리 후) | MP-SENet 3.221 / 3.685, MossFormerGAN 3.178 / 3.611 |
 | **최종 Val PESQ-WB** | **3.7187** (앙상블 0.7 : 0.3 + 입력 변형 평균 + 23 dB 후처리, SNR 9.63 → 2.85 dB). DEMAND 3.918 |
 | 학습 장비 / 시간 | RTX 4060 8GB / 이어서 학습 약 1시간 12분 |
-| 추론 시간 | GPU 164개 약 12분 (입력 변형 평균 8배), 483개 약 35분 |
+| 추론 시간 | GPU 164개 약 12분 (입력 변형 평균 8배), 483개 약 35분. CPU(입력 변형 평균 자동 끔) 파일당 약 5초, 483개 약 40분 |
 
 ### 제출 2
 

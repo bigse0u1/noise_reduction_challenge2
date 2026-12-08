@@ -98,8 +98,11 @@ def main():
     parser.add_argument("--band", nargs=3, type=float, default=list(DEFAULT_BAND), metavar=("LOW", "HIGH", "ATTEN_DB"),
                         help="출력 대역 가중 후처리 (기본 400 800 23)")
     parser.add_argument("--no-band", action="store_true", help="대역 가중 후처리를 끕니다 (모델 출력 그대로)")
-    parser.add_argument("--no-tta", action="store_true",
-                        help="테스트 시 입력 변형 평균(시작 위치 4종 × 부호 2종)을 끕니다 (8배 빠름)")
+    tta = parser.add_mutually_exclusive_group()
+    tta.add_argument("--no-tta", action="store_true",
+                     help="테스트 시 입력 변형 평균(시작 위치 4종 × 부호 2종)을 끕니다 (8배 빠름)")
+    tta.add_argument("--tta", action="store_true",
+                     help="CPU에서도 입력 변형 평균을 켭니다 (기본: GPU에서만 켬. CPU는 파일당 약 45초)")
     parser.add_argument("--device", default="auto", help="auto | cuda | cpu")
     parser.add_argument("--subtype", default="PCM_16",
                         help="저장 형식 (PCM_16 | FLOAT | same: 입력과 같게). 기본 PCM_16")
@@ -112,6 +115,8 @@ def main():
     ens = ensemble_weights(args.ckpt, args.ens_weights)
 
     device = torch.device(("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device)
+    if not args.tta and not args.no_tta and device.type != "cuda":
+        args.no_tta = True  # CPU에서 입력 변형 평균은 483개 약 6시간 → 기본으로 끔 (Val PESQ-WB 약 −0.01)
     inputs = list_wavs(args.input)
     if not inputs:
         raise SystemExit(f"{args.input}에 WAV 파일이 없습니다.")
