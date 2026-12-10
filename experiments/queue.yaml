@@ -186,3 +186,7 @@
 - name: mpsenet_postaware_esc50_wham
   config: configs/mpsenet_postaware_esc50_wham.yaml
   note: 제출 3 후보(ESC-50) + 학습 잡음에 WHAM! 187개(8.9시간) 추가 (E35)
+# ── 2026-12-09: 제출 후처리 필터 기준 미세조정 ──
+- name: mpsenet_postaware_eq
+  config: configs/mpsenet_postaware_eq.yaml
+  note: 제출 3 MP-SENet 설정 + 판별기 후처리를 마디점 이득 곡선으로 (E38)

@@ -1,0 +1,66 @@
+# 참고: 학습 당시 EQ 곡선은 3회차 곡선(src/postfilter.py 주석)
+# E41 ZipEnhancer 미세조정(zipenhancer_ft_gan.yaml) 16 epoch에서 이어서, Metric 판별기를 '2단계 곡선 후처리 후 출력' 기준으로 학습 (E42)
+# 제출 3 MP-SENet(E29·E33)과 같은 방식: metric 가중치 0.2, post_band eq
+# 바탕: ZipEnhancer (Alibaba ICASSP 2025, Apache-2.0, 2.04M) 제로샷 가중치 → 외부 잡음 혼합 + Metric 판별기로 미세조정 (E41)
+# 목적: MP-SENet·MossFormerGAN과 구조가 다른(Zipformer 이중 경로, 시간·주파수 축소) 세 번째 앙상블 모델
+# 제로샷만으로도 3모델 앙상블 val 3.774 → 3.784 (2단계 곡선, E41)
+# 가중치: ModelScope iic/speech_zipenhancer_ans_multiloss_16k_base (DNS Challenge 학습)
+#   → scripts/make_pretrained_ckpt.py zipenhancer 로 변환 (weights/zipenhancer_zeroshot.pt)
+# 배치 안 샘플끼리 독립(확인함, 차이 1.6e-7). 학습 메모리가 2초 샘플당 약 3.8 GB(전체 해상도 이중 경로)라 8 GB GPU에서 배치 1
+seed: 42
+run_root: runs
+
+data:
+  root: .
+  cache_dir: null
+  train_splits: [train]
+
+augment:  # ext08_ko와 같은 잡음 조합 (E17)
+  segment_seconds: 2.0
+  mix_prob: 0.8
+  snr_range: [-5, 20]
+  gain_db_range: [-6, 6]
+  noise_roll: true
+  epoch_multiplier: 1
+  synth_prob: 0.1
+  extra_prob: 0.8
+  noise_dirs: [external/musan_split/train, external/babble_train, external/babble_ko_train, external/esc50_train]   # 제출 3 MP-SENet과 같은 잡음
+
+model:
+  name: zipenhancer
+  kwargs: {n_fft: 400, hop: 100, compress: 0.3}
+
+loss:  # E22와 같은 손실 가중치 (metric은 train.metric_gan)
+  mag: 0.9
+  phase: 0.3
+  complex: 0.2
+  consistency: 0.2
+  time_l1: 0.2
+loss_options:
+  compress: 0.3
+
+train:
+  init_from: weights/zipenhancer_ft_gan.pt   # E41 16 epoch
+  metric_gan:
+    weight: 0.2
+    start_epoch: 2    # 1 epoch은 판별기만 학습
+    post_band: eq     # 2단계 곡선 (src/postfilter.py EQ_KNOTS_HZ / EQ_GAINS_DB)
+  epochs: 16
+  batch_size: 1
+  lr: 0.00005
+  betas: [0.8, 0.99]
+  weight_decay: 0.0
+  scheduler: cosine
+  warmup_epochs: 1
+  min_lr: 1.0e-6
+  min_delta: 0.001
+  grad_clip: 5.0
+  amp: bf16
+  ema_decay: 0.999
+  num_workers: 4
+  val_every: 1
+  val_batch_size: 1
+  pesq_workers: 8
+  save_every: 4
+  min_epochs: 16
+  early_stop_patience: null

@@ -12,6 +12,7 @@ from .mpsenet import MPSENet
 from .mpsenet_official import MPSENetOfficial
 from .mossformergan import MossFormerGANSE
 from .frcrn import FRCRNSE
+from .zipenhancer import ZipEnhancerSE
 
 MODELS = {
     "mask_cnn": MaskCNN,
@@ -20,6 +21,7 @@ MODELS = {
     "mpsenet_official": MPSENetOfficial,
     "mossformergan": MossFormerGANSE,
     "frcrn": FRCRNSE,
+    "zipenhancer": ZipEnhancerSE,
 }
 
 

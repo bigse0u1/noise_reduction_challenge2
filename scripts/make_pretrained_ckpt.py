@@ -2,6 +2,7 @@
 
   python scripts/make_pretrained_ckpt.py mossformergan weights/pretrained/mossformergan_se_16k/last_best_checkpoint.pt weights/mossformergan_zeroshot.pt
   python scripts/make_pretrained_ckpt.py frcrn weights/pretrained/frcrn_se_16k/last_best_checkpoint.pt weights/frcrn_zeroshot.pt
+  python scripts/make_pretrained_ckpt.py zipenhancer weights/pretrained/zipenhancer_16k/pytorch_model.bin weights/zipenhancer_zeroshot.pt
   python scripts/make_pretrained_ckpt.py mpsenet_official weights/pretrained/mpsenet_g_best_dns weights/mpsenet_dns_zeroshot.pt
 """
 import sys

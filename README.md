@@ -4,8 +4,8 @@
 | :--- | :--- |
 | 조 / 팀명 | 15조 / 조교님짱 |
 | 팀원 | 이태경, 김영은, 김윤수 |
-| 제출 회차 | 3회차 |
-| 제출 버전 | submission-3 (태그) |
+| 제출 회차 | 4회차 |
+| 제출 버전 | submission-4 (태그) |
 
 16 kHz 모노 잡음 음성에서 배경 잡음을 줄이는 딥러닝 모델의 학습·추론 코드입니다. 평가 지표는 비공개 테스트셋의 **PESQ-WB 산술평균**입니다.
 회차별 기법 설명과 실험 결과는 [HISTORY.md](HISTORY.md)에 있습니다.
@@ -17,15 +17,18 @@
 | 0 (기준) | 예제 MaskCNN | 1.692 | 13.06 | – | `weights/baseline_mask_cnn.pt` |
 | 1 | MP-SENet 경량판(1.0M) 2개 앙상블, train만으로 학습 | 2.882 | 17.54 | 2.0018 | `weights/best.pt` + `weights/best_synth015.pt` |
 | 2 | 사전학습 MP-SENet 0.7 + MossFormerGAN 0.3, 외부 잡음 + Metric 판별기로 미세조정 | 3.307 | 19.65 | 2.8971 | `weights/mpsenet_official_ft_gan40.pt` + `weights/mossformergan_ft_gan.pt` |
-| **3** | 2회차 앙상블(MP-SENet은 후처리 고려 + ESC-50 잡음으로 이어 학습) + 입력 변형 평균 + **출력 후처리 필터** | **3.785** | 1.39 | – | `weights/mpsenet_postaware_esc50.pt` + `weights/mossformergan_ft_gan.pt` |
+| 3 | 2회차 앙상블(MP-SENet은 후처리 고려 + ESC-50 잡음으로 이어 학습) + 입력 변형 평균 + 출력 후처리 필터 | 3.785 | 1.39 | 3.5284 | `weights/mpsenet_postaware_esc50.pt` + `weights/mossformergan_ft_gan.pt` |
+| **4** | 3회차 + **ZipEnhancer**(3모델 앙상블) + 후처리 곡선을 train만으로 다시 맞춤 + **시간별 적응형 필터** | **3.835** | 0.90 | 채점 전 | `weights/mpsenet_postaware_esc50.pt` + `weights/mossformergan_ft_gan.pt` + `weights/zipenhancer_postaware.pt` + `weights/adaptive_filter.pt` |
 
 검증 입력(noisy) 자체는 PESQ-WB 1.395, SNR 9.63 dB입니다. 테스트 PESQ-WB는 비공개 테스트셋(483개) 채점 결과입니다.
 
-**3회차 구성과 선택 근거**
-- **모델**: 2회차와 같은 두 모델의 출력 파형 가중 평균(0.7 : 0.3). MP-SENet만 교체했습니다. 2회차 가중치에서 16 epoch 이어 학습했고, 이때 판별기는 후처리를 거친 출력을 보도록 했고 학습 잡음에는 ESC-50을 더했습니다.
-- **출력 후처리 필터** (학습 없음, `src/postfilter.py`): 560 Hz 부근만 남기고 나머지를 10–30 dB 줄이는 영위상 FFT 필터입니다. 마디점 12개의 이득을 train 일부와 외부 잡음 검증셋에서 PESQ-WB 기준으로 맞췄습니다.
-- **선택 근거**: Val과, 학습·필터 맞춤에 쓰지 않은 처음 보는 잡음(DEMAND)에서 함께 오르는 변경만 채택했습니다. 2회차 3.307 → 3.785, DEMAND 3.542 → 3.972. 단계별 근거는 [HISTORY.md](HISTORY.md)에 있습니다.
-- **대가**: 후처리는 PESQ-WB를 크게 올리지만 음성 고역도 줄여 소리가 먹먹해지고 SNR은 19.65 → 1.39 dB로 떨어집니다. 순위 기준이 PESQ-WB뿐이라 PESQ를 우선했습니다.
+**4회차 구성과 선택 근거**
+- **모델**: 3회차의 MP-SENet과 MossFormerGAN에, 구조가 다른 ZipEnhancer를 더한 출력 파형 가중 평균(0.5 : 0.2 : 0.3)입니다.
+- **후처리 곡선** (`src/postfilter.py`): 630 Hz 부근만 남기고 나머지를 최대 약 30 dB 줄이는 영위상 FFT 필터입니다. 마디점 20개의 이득을 **train 음성만으로** 다시 맞췄습니다.
+- **시간별 적응형 필터** (`src/adaptive_filter.py`): 작은 Conv-GRU 모델이 약 125 ms마다 320–900 Hz의 이득을 조절합니다. train 음성으로, 실제 PESQ-WB를 보상으로 하여 학습했습니다.
+- **선택 근거**: 입력 변형 평균 없이 비교해 Val 3.774(3회차) → 3.790(+ZipEnhancer) → 3.818(+새 곡선) → 3.832(+시간별 필터). 처음 보는 잡음 검증셋에서도 각 단계가 모두 같거나 높았습니다. 자세한 근거는 [HISTORY.md](HISTORY.md)에 있습니다.
+- **3회차 설명 정정**: 3회차 곡선은 Val을 확인에만 썼다고 적었으나, 맞춤에 쓴 검증셋 3종이 **validation의 clean 음성으로 만든 것**이었습니다. 4회차 곡선과 시간별 필터는 train만으로 만들었습니다. 다만 앙상블 비율과 채택 여부는 Val과 이 검증셋들을 비교해 정했습니다.
+- **대가**: 후처리는 PESQ-WB를 크게 올리지만 고역도 줄여 소리가 먹먹해지고 SNR은 0.90 dB로 낮습니다. 순위 기준이 PESQ-WB뿐이라 PESQ를 우선했습니다.
 
 ---
 
@@ -40,10 +43,11 @@ python infer.py --input input --output output
 ```
 
 - `input/`의 모든 `.wav`를 처리해 `output/`에 **같은 파일명, 같은 표본 수, 16 kHz 모노, PCM 16-bit**로 저장합니다. 끝나면 출력 형식(누락·추가 WAV·길이·형식·NaN)을 자동 검사합니다.
-- 제출 가중치는 `weights/mpsenet_postaware_esc50.pt`(0.7)와 `weights/mossformergan_ft_gan.pt`(0.3)입니다(`infer.py`의 `SUBMISSION`). 가중치 파일에 모델 구조와 설정이 모두 들어 있어, config 파일이나 추가 다운로드가 필요 없습니다.
+- 제출 가중치는 `weights/`의 `mpsenet_postaware_esc50.pt`(0.5), `mossformergan_ft_gan.pt`(0.2), `zipenhancer_postaware.pt`(0.3)와 시간별 필터 `adaptive_filter.pt`입니다(`infer.py`의 `SUBMISSION`, `ADAPTIVE`). 가중치 파일에 모델 구조와 설정이 모두 들어 있어, config 파일이나 추가 다운로드가 필요 없습니다.
 - 경로는 모두 저장소 루트 기준 상대 경로입니다. 파일은 하나씩 처리합니다(공식 MP-SENet 코드는 배치 안 샘플끼리 섞여 계산되는 구조).
-- 기본 처리: 앙상블 → 입력 변형 평균(GPU에서만) → 출력 후처리 필터. 옵션은 다음과 같습니다.
-  - `--no-band`: 후처리를 끕니다.
+- 기본 처리: 앙상블 → 입력 변형 평균(GPU에서만) → 후처리 곡선 → 시간별 적응형 필터. 옵션은 다음과 같습니다.
+  - `--no-band`: 후처리를 모두 끕니다.
+  - `--no-adaptive`: 시간별 적응형 필터만 끕니다.
   - `--no-tta`: 입력 변형 평균을 끕니다.
   - `--tta`: CPU에서도 입력 변형 평균을 켭니다.
   - `--device cpu`: CPU로 실행합니다.
@@ -52,9 +56,9 @@ python infer.py --input input --output output
 
 | 실행 환경 (483개 기준) | 입력 변형 평균 | 예상 시간 | Val PESQ-WB |
 | :--- | :--- | ---: | ---: |
-| GPU (RTX 4060 8GB) | 켬 (기본) | 약 35분 | 3.785 |
-| CPU (24스레드) | 끔 (기본) | 약 40분 | 3.774 |
-| CPU + `--tta` | 켬 | 약 6시간 | 3.785 |
+| GPU (RTX 4060 8GB) | 켬 (기본) | 약 50분 | 3.835 |
+| CPU (24스레드) | 끔 (기본) | 약 1시간 | 3.832 |
+| CPU + `--tta` | 켬 | 약 8시간 (추정) | 3.835 |
 
 ## 2. 환경
 
@@ -78,6 +82,12 @@ validation/{clean,noisy}/*.wav, validation/samples.csv # 164쌍
 ## 4. 학습
 
 ```bash
+# 제출 4에서 추가: ZipEnhancer (1단계 → 2단계)
+python train.py --config configs/zipenhancer_ft_gan.yaml          # → runs/…/epoch016.pt = weights/zipenhancer_ft_gan.pt
+python train.py --config configs/zipenhancer_postaware_eq.yaml    # → runs/…/epoch016.pt = weights/zipenhancer_postaware.pt (당시 3회차 곡선 사용)
+# 제출 4 후처리 (train만 사용, 준비 방법은 스크립트 위쪽 설명)
+python scripts/fit_postfilter_es.py --help                        # 후처리 곡선
+python scripts/train_adaptive_filter.py mix && python infer.py --input runs/adapt/noisy --output runs/adapt/est --no-band --no-tta && python scripts/train_adaptive_filter.py train   # → runs/adapt/adaptive_filter.pt
 # 제출 3 MP-SENet: 제출 2 가중치(weights/mpsenet_official_ft_gan40.pt)에서 이어서 학습
 python train.py --config configs/mpsenet_postaware_esc50.yaml     # → runs/…/epoch016.pt = weights/mpsenet_postaware_esc50.pt
 # 제출 2 (MossFormerGAN은 제출 3에서도 그대로 사용)
@@ -87,9 +97,19 @@ python train.py --config configs/mossformergan_ft_gan.yaml        # → runs/…
 python train.py --config configs/mpsenet_4060.yaml --set train.epochs=80                          # → weights/best.pt
 python train.py --config configs/mpsenet_4060.yaml --set train.epochs=80 augment.synth_prob=0.15   # → weights/best_synth015.pt
 python train.py --config configs/cnn_baseline.yaml
-# 출력 후처리 필터 곡선 맞춤 (학습 없음, 사용법은 스크립트 위쪽 설명)
+# 3회차 후처리 곡선 맞춤 (4회차에는 쓰지 않음)
 python scripts/fit_postfilter.py --help
 ```
+
+**주요 학습 설정 (제출 4에서 추가한 모델)**
+
+| 항목 | ZipEnhancer | 시간별 적응형 필터 |
+| :--- | :--- | :--- |
+| 데이터 | 아래 MP-SENet과 같음 | train 음성 1,296개에 새 잡음(절반 외부, 절반 train)을 섞은 앙상블 출력. 화자 28명 학습, 7명 확인 |
+| 손실 | 1단계: MP-SENet과 같은 복원 손실 + Metric 판별기 0.05. 2단계: 판별기 0.2, 3회차 후처리 곡선을 거친 출력 기준 | 이득에 ±1.5 dB 섭동을 주어 실제 PESQ-WB가 오르는 방향으로 학습(정책 기울기) |
+| 최적화 | AdamW, lr 5e-5 cosine, 배치 1, 16 epoch × 2단계 | AdamW, lr 1e-3 cosine, 배치 32, 12 epoch |
+| 가중치 선택 | 마지막 epoch | 마지막 epoch |
+| 장비 / 시간 | RTX 4060 / 단계당 약 2시간 | CPU 24스레드 / 약 20분 |
 
 **주요 학습 설정 (제출 3 MP-SENet)**
 
@@ -112,13 +132,13 @@ python evaluate.py --ckpt weights/a.pt weights/b.pt --ens-weights 0.7 0.3   # �
 python scripts/eval_proxies.py --ckpt <가중치> --tag <이름>       # 처음 보는 잡음 검증셋 5종 (external/proxy 필요)
 ```
 
-**제출 3 Validation 결과** (164쌍, `infer.py` 기본 실행): PESQ-WB **3.7847**, SNR 1.39 dB.
-- 목표 SNR별 PESQ-WB: 0 dB 3.30 · 5 dB 3.57 · 10 dB 3.81 · 15 dB 4.03.
-- 처음 보는 잡음 DEMAND: 3.972.
+**제출 4 Validation 결과** (164쌍, `infer.py` GPU 기본 실행): PESQ-WB **3.8347**, SNR 0.90 dB.
+- 목표 SNR별 PESQ-WB: 0 dB 3.36 · 5 dB 3.65 · 10 dB 3.87 · 15 dB 4.06.
+- 처음 보는 잡음 DEMAND: 4.009 (입력 변형 평균 없음).
 
 ## 6. 외부 데이터·공개 코드·사전학습 가중치
 
-외부 데이터는 학습 잡음과 "처음 보는 잡음" 검증셋에만 쓰고, 음성(clean)은 train만 학습에 씁니다. 검증셋 잡음은 학습과 후처리 곡선 맞춤에 쓰지 않습니다(곡선 맞춤에 쓴 3종은 아래 표 참고).
+외부 데이터는 학습 잡음과 "처음 보는 잡음" 검증셋에만 쓰고, 음성(clean)은 train만 학습에 씁니다. 검증셋은 학습과 4회차 후처리 맞춤에 쓰지 않습니다(3회차 곡선 맞춤에 쓴 3종은 아래 표 참고).
 
 | 데이터 | 출처 / 라이선스 | 학습 | 검증 |
 | :--- | :--- | :--- | :--- |
@@ -129,7 +149,7 @@ python scripts/eval_proxies.py --ckpt <가중치> --tag <이름>       # 처음 
 | ESC-50 | Piczak (2015), github.com/karoldvl/ESC-50 master, CC BY-NC 3.0 | 2,000개 전부를 (종류, fold)별로 이어 붙인 250개 (제출 3) | 사용 안 함 |
 | WHAM! noise | Wichern et al. (2019), wham.whisper.ai, CC BY-NC 4.0 (HF `nguyenvulebinh/wham` 커밋 `32f5f99`) | 비교 실험만(제출 미사용) | 사용 안 함 |
 
-\* 후처리 곡선 맞춤에 사용(train 일부 328개와 함께). Val, DEMAND, MUSAN sound-bible은 확인에만 사용.
+\* 3회차 후처리 곡선 맞춤에 사용(train 일부 328개와 함께). 이 검증셋들은 validation clean으로 만들어, 3회차 곡선에는 validation 음성이 쓰인 셈입니다. 4회차에서는 쓰지 않았습니다.
 검증셋 만들기(`scripts/external/build_proxy.py`): validation clean 164개에 각 잡음의 임의 3초 구간을 validation과 같은 목표 SNR로 섞음(seed 0). `external/babble_train`은 train 화자 음성으로만 만든 babble입니다.
 
 | 공개 코드·가중치 | 출처 / 버전 / 라이선스 | 적용 방식 |
@@ -138,6 +158,8 @@ python scripts/eval_proxies.py --ckpt <가중치> --tag <이름>       # 처음 
 | MP-SENet 가중치 | 같은 저장소 `best_ckpt/g_best_dns` (DNS Challenge 학습), sha256 `97a77ba6…` | 초기화 후 미세조정 → 제출 2 → 이어서 학습 → 제출 3 |
 | MossFormerGAN_SE_16K 코드 | github.com/modelscope/ClearerVoice-Studio 커밋 `6b3774d`, Apache-2.0 | `src/models/mossformergan_se/`에 수정 없이 복사. 래퍼 `src/models/mossformergan.py` |
 | MossFormerGAN_SE_16K 가중치 | HF `alibabasglab/MossFormerGAN_SE_16K` 커밋 `dcb1b20`, Apache-2.0, sha256 `04bf00db…` | 변환 후 미세조정 → `weights/mossformergan_ft_gan.pt` |
+| ZipEnhancer 코드 | github.com/modelscope/modelscope 커밋 `e71057c` `modelscope/models/audio/ans/zipenhancer*`, Apache-2.0 (Wang et al., ICASSP 2025) | `src/models/zipenhancer_se/`에 복사. ModelScope 등록 클래스만 빼고, 배포판에 막혀 있던 학습 경로(활성화 함수 + dropout)를 추가. 래퍼 `src/models/zipenhancer.py` (원본 추론과 출력 차이 1.5e-7) |
+| ZipEnhancer 가중치 | ModelScope `iic/speech_zipenhancer_ans_multiloss_16k_base` `pytorch_model.bin` (DNS Challenge 학습), Apache-2.0, sha256 `b1889691…` | 변환 후 2단계 미세조정 → `weights/zipenhancer_postaware.pt` |
 | FRCRN_SE_16K 코드·가중치 (비교 실험만) | ClearerVoice-Studio 커밋 `6b3774d`, HF `alibabasglab/FRCRN_SE_16K` 커밋 `3766e6a`, Apache-2.0 | `src/models/frcrn_se/`에 수정 없이 복사, 래퍼 `src/models/frcrn.py` |
 
 사전학습 가중치·외부 잡음 준비 (학습 재현용, 추론에는 필요 없음. `weights/pretrained/`와 `external/`은 git에 올리지 않음)
@@ -145,6 +167,8 @@ python scripts/eval_proxies.py --ckpt <가중치> --tag <이름>       # 처음 
 # MP-SENet: github.com/yxlu-0102/MP-SENet (커밋 89932cf) 의 best_ckpt/g_best_dns → weights/pretrained/mpsenet_g_best_dns
 # MossFormerGAN: huggingface.co/alibabasglab/MossFormerGAN_SE_16K (커밋 dcb1b20) 의 last_best_checkpoint.pt → weights/pretrained/mossformergan_se_16k/
 python scripts/make_pretrained_ckpt.py mossformergan weights/pretrained/mossformergan_se_16k/last_best_checkpoint.pt weights/mossformergan_zeroshot.pt
+curl -L -o weights/pretrained/zipenhancer_16k/pytorch_model.bin https://modelscope.cn/models/iic/speech_zipenhancer_ans_multiloss_16k_base/resolve/master/pytorch_model.bin
+python scripts/make_pretrained_ckpt.py zipenhancer weights/pretrained/zipenhancer_16k/pytorch_model.bin weights/zipenhancer_zeroshot.pt
 python -I scripts/external/make_babble_zeroth.py --parquet external/zeroth_raw/train0.parquet --out external/babble_ko_train --num 300 --seconds 20 --seed 1
 curl -L -o external/downloads/esc50/esc50.zip https://github.com/karoldvl/ESC-50/archive/master.zip && unzip -q external/downloads/esc50/esc50.zip -d external/downloads/esc50
 python -I scripts/external/make_esc50_noise.py --src external/downloads/esc50/ESC-50-master --out external/esc50_train
@@ -157,8 +181,8 @@ infer.py            제출용 추론 (input/ → output/)
 train.py            학습
 evaluate.py         검증 평가
 configs/            학습 설정 (yaml)
-src/models/         모델 (mask_cnn, mpsenet, mpsenet_official, mossformergan, frcrn) + 레지스트리
-src/postfilter.py   출력 후처리 필터
+src/models/         모델 (mask_cnn, mpsenet, mpsenet_official, mossformergan, zipenhancer, frcrn) + 레지스트리
+src/postfilter.py, adaptive_filter.py   후처리 곡선, 시간별 적응형 필터
 src/audio.py, data.py, losses.py, checkpoint.py   입출력·PESQ, 데이터·잡음 재합성, 손실, 체크포인트
 scripts/            환경 설치, 가중치 변환, 제출 리허설, 실험 큐, 검증셋 평가, 후처리 곡선 맞춤
 scripts/external/   외부 잡음 받기·정리, 검증셋 만들기

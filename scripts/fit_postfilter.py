@@ -7,10 +7,12 @@
 
   # 1단계 (마디점 10개, 현재 대역 가중 곡선에서 시작)
   python scripts/fit_postfilter.py --a A --b B --train-csv train_sub.csv --train-out train_sub_out --steps 4 2 1
+  # 3모델 앙상블 (E41): --a/--b 대신 --tags A B C --ws 0.5 0.2 0.3, train 일부는 infer.py --ens-weights 0.5 0.2 0.3 출력
   # 2단계 (560·1000 Hz 추가, 1단계 결과에서 시작)
   python scripts/fit_postfilter.py --a A --b B --train-csv train_sub.csv --train-out train_sub_out \
       --knots 62.5 125 250 400 560 800 1000 1250 2000 3150 5000 8000 --init-from-stage1 --steps 2 1
 
+[주의] musan_fs·babble_ls·babble_ko는 validation 음성으로 만든 세트라 4회차부터는 scripts/fit_postfilter_es.py(train만)를 씁니다.
 맞춤 세트: train 일부 + musan_fs + babble_ls + babble_ko. 확인 세트(맞춤에 안 씀): validation, demand, musan_sb.
 """
 import argparse
@@ -49,7 +51,7 @@ def load(args):
                 y = read_wav(args.train_out / f)
             else:
                 pe = ROOT / "runs/proxy_eval"
-                y = args.wa * read_wav(pe / args.a / name / f) + (1 - args.wa) * read_wav(pe / args.b / name / f)
+                y = sum(w * read_wav(pe / t / name / f) for t, w in zip(args.tags, args.ws))
             pad = min(2048, y.size - 1)
             items.append((read_wav(base / cp), np.fft.rfft(np.pad(y, pad, mode="reflect"), N), pad, y.size))
         DATA[name] = items
@@ -77,16 +79,27 @@ def score(pool, g, sets):
 def main():
     global KNOTS
     ap = argparse.ArgumentParser()
-    ap.add_argument("--a", required=True); ap.add_argument("--b", required=True); ap.add_argument("--wa", type=float, default=0.7)
+    ap.add_argument("--a"); ap.add_argument("--b"); ap.add_argument("--wa", type=float, default=0.7)
+    ap.add_argument("--tags", nargs="+", help="모델 3개 이상일 때: eval_proxies 태그들 (--a/--b 대신)")
+    ap.add_argument("--ws", nargs="+", type=float, help="--tags와 같은 개수의 앙상블 비율")
     ap.add_argument("--train-csv", type=Path, required=True); ap.add_argument("--train-out", type=Path, required=True)
     ap.add_argument("--knots", nargs="+", type=float, default=list(STAGE1_KNOTS))
     ap.add_argument("--init-from-stage1", action="store_true", help="1단계 결과를 새 마디점에 보간해 시작 (기본: 400–800 Hz 23 dB 대역 곡선)")
+    ap.add_argument("--init", nargs="+", type=float, help="시작 이득(dB), --knots와 같은 개수 (예: 2단계 결과에서 이어서)")
     ap.add_argument("--steps", nargs="+", type=float, default=[4, 2, 1])
     ap.add_argument("--workers", type=int, default=22)
     args = ap.parse_args()
+    if not args.tags:
+        if not (args.a and args.b):
+            ap.error("--a/--b 또는 --tags/--ws가 필요합니다")
+        args.tags, args.ws = [args.a, args.b], [args.wa, 1 - args.wa]
+    if not args.ws or len(args.ws) != len(args.tags):
+        ap.error("--ws는 --tags와 같은 개수여야 합니다")
     KNOTS = np.array(args.knots)
     k = np.log2(KNOTS)
-    if args.init_from_stage1:
+    if args.init:
+        g = np.array(args.init, dtype=float)
+    elif args.init_from_stage1:
         g = np.round(np.interp(k, np.log2(STAGE1_KNOTS), STAGE1_GAINS), 1)
     else:
         g = -23.0 * (1 - np.exp(-2 * (np.maximum(np.log2(400) - k, 0) + np.maximum(k - np.log2(800), 0))))

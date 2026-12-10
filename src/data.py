@@ -105,7 +105,8 @@ class TrainDataset(Dataset):
                  mix_prob: float = 0.5, snr_range: tuple[float, float] = (-5.0, 20.0),
                  gain_db_range: tuple[float, float] = (-6.0, 6.0), noise_roll: bool = True,
                  epoch_multiplier: int = 1, synth_prob: float = 0.0, extra_prob: float = 0.0,
-                 noise_dirs: list[str] | None = None, second_noise_prob: float = 0.0):
+                 noise_dirs: list[str] | None = None, second_noise_prob: float = 0.0,
+                 clean_npy: str | None = None, clean_prob: float = 0.0):
         self.waveforms = torch.from_numpy(waveforms)
         total = self.waveforms.shape[-1]
         self.segment = total if not segment_seconds else min(total, int(segment_seconds * SAMPLE_RATE))
@@ -117,6 +118,9 @@ class TrainDataset(Dataset):
         self.synth_prob = synth_prob
         self.extra_prob = extra_prob
         self.second_noise_prob = second_noise_prob
+        # clean_prob 확률로 외부 깨끗한 음성(clean_npy, [N, T])을 쓰고 반드시 새 잡음을 섞음
+        self.clean_prob = clean_prob
+        self.extra_clean = torch.from_numpy(np.load(clean_npy)) if (clean_npy and clean_prob > 0) else None
         self.extra_noises = load_noise_dirs(noise_dirs) if (noise_dirs and extra_prob > 0) else []
         if extra_prob > 0 and not self.extra_noises:
             raise ValueError("extra_prob > 0 이면 augment.noise_dirs 가 필요합니다.")
@@ -181,7 +185,12 @@ class TrainDataset(Dataset):
         index %= len(self.waveforms)
         noisy, clean = self.waveforms[index].clone()
 
-        if torch.rand(()).item() < self.mix_prob:
+        use_extra = self.extra_clean is not None and torch.rand(()).item() < self.clean_prob
+        if use_extra:
+            clean = self.extra_clean[int(torch.randint(len(self.extra_clean), ()))].clone()
+            noisy = clean.clone()
+
+        if use_extra or torch.rand(()).item() < self.mix_prob:
             noise = self._pick_noise(clean.numel())
             snr = self._uniform(*self.snr_range)
             clean_power = clean.pow(2).mean()
