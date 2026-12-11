@@ -18,7 +18,7 @@
 | 1 | MP-SENet 경량판(1.0M) 2개 앙상블, train만으로 학습 | 2.882 | 17.54 | 2.0018 | `weights/best.pt` + `weights/best_synth015.pt` |
 | 2 | 사전학습 MP-SENet 0.7 + MossFormerGAN 0.3, 외부 잡음 + Metric 판별기로 미세조정 | 3.307 | 19.65 | 2.8971 | `weights/mpsenet_official_ft_gan40.pt` + `weights/mossformergan_ft_gan.pt` |
 | 3 | 2회차 앙상블(MP-SENet은 후처리 고려 + ESC-50 잡음으로 이어 학습) + 입력 변형 평균 + 출력 후처리 필터 | 3.785 | 1.39 | 3.5284 | `weights/mpsenet_postaware_esc50.pt` + `weights/mossformergan_ft_gan.pt` |
-| **4** | 3회차 + **ZipEnhancer**(3모델 앙상블) + 후처리 곡선을 train만으로 다시 맞춤 + **시간별 적응형 필터** | **3.835** | 0.90 | 채점 전 | `weights/mpsenet_postaware_esc50.pt` + `weights/mossformergan_ft_gan.pt` + `weights/zipenhancer_postaware.pt` + `weights/adaptive_filter.pt` |
+| **4** | 3회차 + **ZipEnhancer**(3모델 앙상블) + 후처리 곡선을 train만으로 다시 맞춤 + **시간별 적응형 필터** | **3.835** | 0.90 | 3.5897 | `weights/mpsenet_postaware_esc50.pt` + `weights/mossformergan_ft_gan.pt` + `weights/zipenhancer_postaware.pt` + `weights/adaptive_filter.pt` |
 
 검증 입력(noisy) 자체는 PESQ-WB 1.395, SNR 9.63 dB입니다. 테스트 PESQ-WB는 비공개 테스트셋(483개) 채점 결과입니다.
 
