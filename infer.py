@@ -5,9 +5,10 @@
   python infer.py --ckpt weights/mpsenet_official_ft_gan40.pt weights/mossformergan_ft_gan.pt --ens-weights 0.7 0.3
   python infer.py --ckpt weights/a.pt weights/b.pt        # 여러 가중치의 파형 평균 (가중치 생략 시 같은 비율)
 
-기본으로 출력 후처리 두 가지를 적용합니다. 끄려면 --no-band (시간별 필터만 끄려면 --no-adaptive).
-  1) 마디점 이득 곡선 (src/postfilter.py): 630 Hz 부근을 남기고 나머지를 최대 약 30 dB 감쇠
-  2) 시간별 적응형 필터 (src/adaptive_filter.py): 작은 모델이 약 125 ms마다 이득을 조절
+기본으로 보정 신경망과 출력 후처리 곡선을 적용합니다. 끄려면 --no-corrector, --no-band.
+  마디점 이득 곡선 (src/postfilter.py): 630 Hz 부근을 남기고 나머지를 최대 약 30 dB 감쇠
+그 앞에 세밀한 보정 신경망(src/corrector.py, 4개 평균)이 세 모델의 출력을 시간-주파수별로 섞어 크기·위상을 고칩니다.
+--no-corrector를 쓰면 4회차 방식(고정 비율 앙상블 + 시간별 적응형 필터 src/adaptive_filter.py)으로 처리합니다.
 
 추론 중 네트워크 다운로드는 없습니다. 실행이 끝나면 출력 형식을 자동 검사합니다.
 """
@@ -28,11 +29,14 @@ sys.path.insert(0, str(ROOT))
 from src.adaptive_filter import AdaptiveFilter  # noqa: E402
 from src.audio import SAMPLE_RATE, read_wav, write_wav  # noqa: E402
 from src.checkpoint import load_model  # noqa: E402
+from src.corrector import Corrector  # noqa: E402
 from src.postfilter import EQ_GAINS_DB, EQ_KNOTS_HZ, band_weight, eq_weight  # noqa: E402
 
 # 제출 모델: 출력 파형의 가중 평균. 비율은 외부 잡음 검증셋 5종 평균 PESQ로 고름 (2모델 E21–E24, 3모델 E41)
 SUBMISSION = (("mpsenet_postaware_esc50.pt", 0.5), ("mossformergan_ft_gan.pt", 0.2), ("zipenhancer_postaware.pt", 0.3))
 ADAPTIVE = "adaptive_filter.pt"   # 시간별 적응형 필터 (공통 곡선 뒤에 적용)
+CORRECTOR = "corrector.pt"        # 세밀한 보정 신경망 4개 (출력 평균)
+OUTPUT_GAIN = 2.0                 # 후처리로 작아진 소리를 키워 16비트 저장 손실을 줄임 (PESQ는 전체 음량과 무관)
 MIN_SAMPLES = SAMPLE_RATE // 10  # 0.1초보다 짧은 입력은 0으로 늘려서 처리
 
 
@@ -42,15 +46,15 @@ TTA_SHIFTS = (0, 25, 50, 75)
 TTA_SIGNS = (1.0, -1.0)
 
 
-def enhance_tta(models, ens: torch.Tensor, wave: torch.Tensor, tta: bool) -> torch.Tensor:
-    """[1, T] 파형 → [T] 앙상블 복원 파형. tta=True면 시작 위치·부호 변형 결과를 평균."""
+def enhance_tta(models, wave: torch.Tensor, tta: bool) -> torch.Tensor:
+    """[1, T] 파형 → [모델 수, T] 모델별 복원 파형. tta=True면 시작 위치·부호 변형 결과를 평균."""
     variants = [(s, g) for s in TTA_SHIFTS for g in TTA_SIGNS] if tta else [(0, 1.0)]
     n = wave.shape[-1]
-    acc = torch.zeros(n, device=wave.device)
+    acc = torch.zeros(len(models), n, device=wave.device)
     for shift, sign in variants:
         x = torch.nn.functional.pad(wave * sign, (shift, 0))
         outs = torch.stack([m.enhance(x)[0] for m in models])
-        acc += sign * (outs * ens.to(outs)[:, None]).sum(0)[shift: shift + n]
+        acc += sign * outs[:, shift: shift + n]
     return acc / len(variants)
 
 
@@ -103,6 +107,7 @@ def main():
                         help="이전 대역 가중 후처리로 바꿉니다 (예: 400 800 23 = 3회차 초기 설정). 기본은 마디점 이득 곡선")
     parser.add_argument("--no-band", action="store_true", help="후처리를 끕니다 (모델 출력 그대로)")
     parser.add_argument("--no-adaptive", action="store_true", help="시간별 적응형 필터를 끕니다")
+    parser.add_argument("--no-corrector", action="store_true", help="세밀한 보정 신경망을 끕니다 (4회차 방식)")
     tta = parser.add_mutually_exclusive_group()
     tta.add_argument("--no-tta", action="store_true",
                      help="테스트 시 입력 변형 평균(시작 위치 4종 × 부호 2종)을 끕니다 (8배 빠름)")
@@ -114,6 +119,7 @@ def main():
     parser.add_argument("--clean-output", action="store_true",
                         help="실행 전 output/ 안의 기존 WAV를 지웁니다 (추가 WAV로 인한 채점 보류 방지)")
     args = parser.parse_args()
+    use_corrector = not (args.no_corrector or args.no_band or args.band or args.ckpt or args.ens_weights)
     if args.ckpt is None:
         args.ckpt = [str(ROOT / "weights" / n) for n, _ in SUBMISSION]
         args.ens_weights = args.ens_weights or [w for _, w in SUBMISSION]
@@ -146,9 +152,11 @@ def main():
         post = eq_weight
         post_desc = "마디점 이득 곡선 " + ", ".join(f"{k:g} Hz {g:+.1f}" for k, g in zip(EQ_KNOTS_HZ, EQ_GAINS_DB))
     adaptive = None
-    if post is eq_weight and not args.no_adaptive:
+    corrector = Corrector(ROOT / "weights" / CORRECTOR, device) if use_corrector else None
+    if post is eq_weight and not args.no_adaptive and corrector is None:
         adaptive = AdaptiveFilter(ROOT / "weights" / ADAPTIVE)
         post_desc += " + 시간별 적응형 필터"
+    print("보정 신경망", f"{len(corrector.nets)}개 평균" if corrector else "없음")
     print("후처리", post_desc)
     print("입력 변형 평균", "없음" if args.no_tta else f"시작 위치 {TTA_SHIFTS} × 부호 {TTA_SIGNS}")
     print(f"장치 {device} | 입력 {len(inputs)}개 | {args.input} → {args.output}")
@@ -160,10 +168,18 @@ def main():
                 # STFT 반사 패딩은 입력이 n_fft보다 짧으면 실패하므로, 아주 짧은 파일은 0으로 늘렸다가 자릅니다.
                 padded = np.pad(noisy, (0, max(0, MIN_SAMPLES - len(noisy))))
                 wave = torch.from_numpy(padded).unsqueeze(0).to(device)
-                enhanced = enhance_tta(models, ens, wave, not args.no_tta).cpu().numpy()[: len(noisy)]
+                est = enhance_tta(models, wave, not args.no_tta)
+                if corrector:
+                    mixed = corrector(wave[0], est)
+                else:
+                    mixed = (est * ens.to(est)[:, None]).sum(0)
+                enhanced = mixed.float().cpu().numpy()[: len(noisy)]
                 if post is not None:
                     filtered = post(enhanced)
                     enhanced = adaptive(enhanced, noisy, filtered) if adaptive else filtered
+                if corrector:
+                    enhanced = enhanced * OUTPUT_GAIN
+                    enhanced = enhanced / max(1.0, float(np.abs(enhanced).max()) / 0.99)   # 저장할 때 잘리지 않도록
                 if enhanced.shape != noisy.shape or not np.isfinite(enhanced).all():
                     raise ValueError(f"출력 이상 (shape {enhanced.shape}, 유한값 {np.isfinite(enhanced).all()})")
             except Exception as e:  # 한 파일 때문에 전체가 멈추지 않도록 입력을 그대로 저장
